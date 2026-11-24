@@ -46,7 +46,7 @@ async function mockNetwork(page: Page) {
 }
 
 /** Стаб Web Speech API: фиксированные голоса it-IT/en-US, запись вызовов в window.__ttsCalls. */
-async function stubTts(page: Page) {
+export async function stubTts(page: Page) {
   await page.addInitScript(() => {
     const calls: { text: string; lang: string }[] = [];
     (window as any).__ttsCalls = calls;

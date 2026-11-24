@@ -1716,3 +1716,34 @@ details.srs-status-group .srs-group-lang { font-size: 12px; margin-left: 4px; }
 
 /* Повторение: варианты без рамки фокуса — выделение только на нажатие */
 .srs-opt:focus, .srs-opt:focus-visible { outline: none; }
+
+/* ===== Режим «Текст»: выбор слов → генерация → перевод ===== */
+.text-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+.text-toolbar .hint { display: inline-flex; align-items: center; gap: 6px; }
+.text-table { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; }
+.text-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.text-table th { text-align: left; font-size: 12px; color: var(--text-2); padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.text-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.text-table tr:last-child td { border-bottom: none; }
+.text-table input[type=checkbox] { accent-color: var(--accent); cursor: pointer; }
+.text-table .tx-tr { color: var(--text-2); }
+
+#tx-hint:empty { display: none; }
+#tx-out { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px;
+  line-height: 1.75; font-size: 15.5px; margin-bottom: 12px; background: var(--surface); }
+#tx-out:empty { display: none; }
+#tx-out .tw { cursor: pointer; border-radius: 4px; transition: background var(--dur) var(--ease); }
+#tx-out .tw:hover { background: var(--surface-2); }
+#tx-out .tw.study strong { font-weight: 800; color: var(--accent); }
+.text-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.text-translation { border-left: 3px solid var(--accent); padding: 10px 14px;
+  color: var(--text-2); background: var(--surface); border-radius: 0 10px 10px 0; }
+.text-translation:empty { display: none; }
+.text-translation .tr-line { margin: 3px 0; }
+.text-translation .icon-btn { vertical-align: middle; }
+
+.tx-loading { display: flex; align-items: center; gap: 12px; color: var(--text-2); font-size: 15px; }
+.tx-spinner { width: 22px; height: 22px; flex-shrink: 0;
+  border: 3px solid var(--surface-2); border-top-color: var(--accent);
+  border-radius: 50%; animation: txspin 0.8s linear infinite; }
+@keyframes txspin { to { transform: rotate(360deg); } }

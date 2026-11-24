@@ -145,6 +145,7 @@ WM.app = (() => {
     $('#nav-words').addEventListener('click', () => showPage('words'));
     $('#nav-groups').addEventListener('click', () => showPage('groups'));
     $('#nav-srs').addEventListener('click', () => showPage('srs'));
+    $('#nav-text').addEventListener('click', () => showPage('text'));
 
     // вкладки
     document.querySelectorAll('.tab').forEach(tab =>
@@ -243,12 +244,16 @@ WM.app = (() => {
     $('#page-srs').classList.toggle('hidden', page !== 'srs');
     const pageImages = $('#page-images');
     if (pageImages) pageImages.classList.toggle('hidden', page !== 'images');
+    const pageText = $('#page-text');
+    if (pageText) pageText.classList.toggle('hidden', page !== 'text');
     document.querySelectorAll('.page-tab').forEach(t =>
       t.classList.toggle('active', t.dataset.page === page));
-    document.querySelector('.tabs').style.display = page === 'words' ? '' : 'none';
+    // язык нужен и в «Тексте» — вкладки it/en оставляем видимыми
+    document.querySelector('.tabs').style.display = (page === 'words' || page === 'text') ? '' : 'none';
     if (page === 'groups') WM.groups.render();
     else if (page === 'srs') WM.srsPage.render();
     else if (page === 'images') WM.editor.render();
+    else if (page === 'text') WM.text.render($('#page-text'));
     else WM.words.render();
   }
 
