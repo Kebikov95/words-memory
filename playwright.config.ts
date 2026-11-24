@@ -7,6 +7,8 @@ const coverage = process.env.COVERAGE === '1';
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
+  // 2 воркера: на 4+ флейтят таймауты под нагрузкой (слабый параллелизм CPU)
+  workers: 2,
   timeout: 40_000,
   retries: process.env.CI ? 1 : 0,
   reporter: coverage
@@ -24,6 +26,7 @@ export default defineConfig({
         },
       ]]
     : [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
+  expect: { timeout: 10_000 }, // машине бывает тесно при 2 воркерах — 5s флакует
   use: {
     baseURL: 'http://127.0.0.1:8080',
     // полный Chromium в режиме new-headless: не требует chrome-headless-shell

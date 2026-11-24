@@ -80,20 +80,17 @@ test.describe('Повторение — сессия', () => {
     const tr1 = await trOf(page, 'colors', word1);
     await page.locator('.srs-opt').filter({ hasNotText: tr1 }).first().click();
     await expect(page.locator('.srs-feedback')).toContainText('✗ Правильно');
-    // сброс на первый интервал — и слово приходит снова в этой же сессии
-    // (добавлено в конец очереди)
-    await expect(page.locator('.game-counter, .srs-session-head')).toBeVisible(); // сессия жива
-    const seenAgain = await page.evaluate((w: string) => new Promise<string>(resolve => {
-      const started = Date.now();
-      const tick = () => {
-        const cur = document.querySelector('.srs-w-text')?.textContent;
-        if (cur === w && Date.now() - started < 8000) return resolve('again');
-        if (Date.now() - started >= 8000) return resolve('no');
-        setTimeout(tick, 300);
-      };
-      setTimeout(tick, 1200);
-    }), word1);
-    expect(seenAgain).toBe('again');
+    // сброс на первый интервал — и слово возвращается в очередь сессии:
+    // оно добавляется в КОНЕЦ очереди, поэтому счётчик растёт 16 → 17
+    // (сразу оно не покажется — впереди ещё 15 карточек)
+    await expect(page.locator('.srs-session-head')).toBeVisible(); // сессия жива
+    await expect(page.locator('#page-srs .game-counter')).toContainText('/ 17');
+        // стадия слова сброшена на 0 (первый интервал — 15 мин): видно в localStorage
+    await expect.poll(async () => page.evaluate((w: string) => {
+      const uid = JSON.parse(localStorage.getItem('wm_current') || 'null');
+      const st = JSON.parse(localStorage.getItem(`wm_srs_${uid}`) || '{}')[`it:${w}`];
+      return st ? st.s : null;
+    }, word1), { timeout: 5_000 }).toBe(0);
   });
 
   test('после ответа фокус снят: курсор не остаётся на нажатом варианте', async ({ appPage: page }) => {

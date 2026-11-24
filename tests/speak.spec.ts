@@ -97,3 +97,49 @@ test.describe('Скажи слово — сессия (сид: mela, casa, sole,
     await expect(page.locator('#game-feedback')).toContainText('✗ Правильно');
   });
 });
+
+test.describe('Скажи слово — слова с ведущим артиклем', () => {
+  // «la metà» и «lo stesso»: артикль в цели не обязателен — зачитывается само слово
+  test.use({
+    appOptions: {
+      words: [
+        { id: 'w1', word: 'la metà', translation: 'половина' },
+        { id: 'w2', word: 'lo stesso', translation: 'то же самое' },
+      ],
+    },
+  });
+
+  const LOCAL = [
+    { word: 'la metà', translation: 'половина' },
+    { word: 'lo stesso', translation: 'то же самое' },
+  ];
+  const stripArticle = (w: string) => w.replace(/^(il|lo|la|gli|le|un|uno|una)\s+/, '');
+  const localSeed = async (page: any) => {
+    const tr = (await page.locator('.game-word').textContent())!.trim();
+    return LOCAL.find(s => s.translation === tr)!;
+  };
+
+  test('сказано только слово (без артикля) — зачтено', async ({ appPage: page }) => {
+    await startSpeakSession(page);
+    const seed = await localSeed(page);
+    await page.evaluate((w: string) => { (window as any).__speakScript = [w]; }, stripArticle(seed.word));
+    await page.locator('#sp-mic').click();
+    await expect(page.locator('#game-feedback')).toContainText(`✓ Верно · ${seed.word}`);
+    await expect(page.locator('.game-counter')).toHaveText('1 / 2');
+
+    // второе задание — тоже без артикля
+    const seed2 = await localSeed(page);
+    await page.evaluate((w: string) => { (window as any).__speakScript = [w]; }, stripArticle(seed2.word));
+    await page.locator('#sp-mic').click();
+    await expect(page.locator('#res-percent')).toHaveText('100%');
+  });
+
+  test('сказано с артиклем — тоже зачтено', async ({ appPage: page }) => {
+    await startSpeakSession(page);
+    const seed = await localSeed(page);
+    await page.evaluate((w: string) => { (window as any).__speakScript = [w]; }, seed.word);
+    await page.locator('#sp-mic').click();
+    await expect(page.locator('#game-feedback')).toContainText(`✓ Верно · ${seed.word}`);
+    await expect(page.locator('.game-counter')).toHaveText('1 / 2');
+  });
+});

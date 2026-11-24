@@ -65,12 +65,17 @@ WM.games = (() => {
   const simBest = (said, target) =>
     Math.max(similarity(said, target), similarity(phon(said), phon(target)));
 
-  // артикли, сказанные лишними, не штрафуются
-  const ARTICLES = new Set(['il', 'lo', "l'", 'la', 'i', 'gli', 'le', 'un', 'uno', 'una', 'the', 'a', 'an']);
+  // артикли не штрафуются: сказанные лишними (например, «la» к «metà»)
+  // и стоящие в начале целевого слова («la metà» → тренируем «metà»).
+  // «l» — для сращённой формы (l'acqua): clean() уже снял апостроф
+  const ARTICLES = new Set(['il', 'lo', 'l', "l'", 'la', 'i', 'gli', 'le', 'un', 'uno', 'una', 'the', 'a', 'an']);
 
   const speakMatches = (heard, target) => {
     const clean = t => norm(String(t).replace(/[.,!?;:'"()\u00ab\u00bb]/g, ' '));
     const targetTokens = clean(target).split(' ').filter(Boolean);
+
+    // ведущий артикль цели не обязателен: «la metà» → «metà», «l'acqua» → «acqua»
+    while (targetTokens.length > 1 && ARTICLES.has(targetTokens[0])) targetTokens.shift();
 
     return clean(heard).split(' / ').some(said => {
       if (!said) return false;
