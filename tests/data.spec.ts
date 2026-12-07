@@ -1,5 +1,5 @@
 // Данные и целостность: структура GROUPS, полнота слов, изоляция профилей, экранирование.
-import { test, expect } from './fixtures/app';
+import { test, expect, testNoUser } from './fixtures/app';
 import { uniqueName } from './helpers/app';
 import { addWordViaModal, logoutViaMenu } from './helpers/actions';
 
@@ -83,7 +83,7 @@ test.describe('Данные — каталог наборов', () => {
 });
 
 test.describe('Данные — изоляция и безопасность', () => {
-  test('слова профиля A не видны профилю B', async ({ page }) => {
+  testNoUser('слова профиля A не видны профилю B', async ({ cleanPage: page }) => {
     const nameA = uniqueName('Профиль A');
     await page.goto('/');
     await page.getByPlaceholder('Ваше имя').fill(nameA);
@@ -102,7 +102,7 @@ test.describe('Данные — изоляция и безопасность', (
     await expect(page.locator('.word-card')).toHaveCount(0);
   });
 
-  test('экранирование: HTML в слове не исполняется', async ({ page }) => {
+  testNoUser('экранирование: HTML в слове не исполняется', async ({ cleanPage: page }) => {
     let dialogFired = false;
     page.on('dialog', async () => { dialogFired = true; });
 

@@ -296,6 +296,37 @@ test.describe('Словарь — экспорт и импорт', () => {
     await expect(page.locator('#toast')).toContainText('пропущено 2');
     await expect(page.locator('.word-card')).toHaveCount(4);
   });
+
+  test('враждебный импорт: инъекции в image чистятся, чужой скрипт не выполняется', async ({ appPage: page }) => {
+    const payload = {
+      app: 'wordsMemory',
+      version: 1,
+      words: [
+        // чужой домен в url (не wikimedia) → image отбрасывается целиком
+        { lang: 'it', word: 'gatto', translation: 'кот',
+          image: { type: 'url', value: 'https://evil.example/x" onerror="window.__pwned=1' } },
+        // эмодзи длиннее лимита и с HTML внутри → image отбрасывается
+        { lang: 'it', word: 'cane', translation: 'собака',
+          image: { type: 'emoji', value: '🐶🐶🐶🐶🐶🐶🐶🐶<img src=x onerror=window.__pwned=2>' } },
+        // без перевода → слово пропускается целиком
+        { lang: 'it', word: '<script>window.__pwned=3</script>', translation: '' },
+      ],
+    };
+    const file = {
+      name: 'import.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(payload), 'utf8'),
+    };
+
+    await page.locator('#file-import').setInputFiles(file);
+    await expect(page.locator('#toast')).toContainText('Импорт: добавлено 2, пропущено 1');
+    // 2 сида + 2 импортированных — слово без перевода не попало в словарь
+    await expect(page.locator('.word-card')).toHaveCount(4);
+    await expect(page.locator('.word-card', { hasText: 'gatto' })).toBeVisible();
+    // ни одна инъекция не выполнилась и ни один <img> с чужим URL не попал в DOM
+    expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+    await expect(page.locator('.word-card img')).toHaveCount(0);
+  });
 });
 
 test.describe('Словарь — тема', () => {

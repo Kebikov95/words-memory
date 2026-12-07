@@ -120,6 +120,29 @@ test.describe('Игры — Диктант', () => {
     const calls = await page.evaluate(() => (window as any).__ttsCalls.length);
     expect(calls).toBeGreaterThanOrEqual(10);
   });
+
+  testWithWords('двойной ответ (Enter + «Проверить») засчитывается один раз', async ({ appPage: page }) => {
+    await openTrainModal(page);
+    await selectMode(page, 'Диктант');
+    await page.locator('#train-count').selectOption('5');
+    await start(page);
+
+    const word = await waitForSpokenWord(page, 1); // стартовое озвучивание первого задания
+    await page.locator('#dt-input').fill(word);
+    // Enter и клик «Проверить» друг за другом: второй ответ должен уйти в guard
+    await page.locator('#dt-input').press('Enter');
+    await page.locator('#dt-check').click();
+    // счётчик продвинулся ровно на 1 — задвоения ответа нет
+    await expectCounter(page, 1, 5);
+
+    // остальные задания решаются как обычно — сессия не сбита
+    for (let done = 1; done < 5; done++) {
+      const spoken = await waitForSpokenWord(page, 2 * done + 1);
+      await solveDictation(page, spoken);
+      await expectCounter(page, done + 1, 5);
+    }
+    await expect(page.locator('#res-percent')).toHaveText('100%');
+  });
 });
 
 test.describe('Игры — сопоставления', () => {

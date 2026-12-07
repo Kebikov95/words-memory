@@ -20,8 +20,8 @@
 - Никакой модульной системы: каждый файл вешает один модуль на глобальный
   объект `window.WM` (`WM.app`, `WM.storage`, `WM.words`, `WM.games`,
   `WM.groups`, `WM.groupsData`, `WM.tts`, `WM.images`, `WM.io`,
-  `WM.editor`, `WM.srs`, `WM.srsPage`) либо, как `icons.js`, определяет
-  глобальный `window.ICONS`.
+  `WM.editor`, `WM.srs`, `WM.srsPage`, `WM.text`) либо, как `icons.js`,
+  определяет глобальный `window.ICONS`.
 - Скрипты подключаются в `index.html` через `defer` **в строгом порядке
   зависимости** (см. порядок в `<head>`). Точка входа — `WM.app.init()` в
   конце `js/app.js`; она инициализирует все остальные модули.
@@ -52,6 +52,12 @@
   `wm_words_<uid>`, статистика — `wm_stats_<uid>`, интервальное
   повторение — `wm_srs_<uid>` (состояния слов), `wm_srs_sel_<uid>`
   (выбранные группы), `wm_srs_swipe` (направление свайпа).
+- Ключи страницы «Текст» и кеш картинок групп — **общие на устройство**
+  (не привязаны к профилю): `wm_text_text` (текст), `wm_text_sel` (выбор
+  слов), `wm_text_level` (уровень), `wm_text_lm` (выбор движка AI),
+  `wm_openrouter_key` (ключ OpenRouter пользователя), `wm_text_model`
+  (модель OpenRouter), `wm_group_images` (кеш картинок). Два профиля
+  в двух вкладках делят их между собой.
 - PIN профиля хранится как SHA-256-хеш (`crypto.subtle`), не в открытом виде.
 - Тема: `[data-theme="dark"|"light"]` на `<html>`, ключ `wm_theme`
   (пустое значение = следовать системной).

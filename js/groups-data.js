@@ -25,8 +25,14 @@ WM.groupsData = (() => {
   const GROUPS = [];            // каталог, заполняется после загрузки
   const files = new Map();      // файл → распарсенный JSON (редактор правит img здесь)
   const originals = new Map();  // файл → исходный текст (экспорт только изменённого)
-  let state = 'loading';        // loading | ok | error
+  let state = 'loading';        // loading | ok (полностью или частично) | error
   let loadError = null;
+  let failedFiles = [];         // файлы, которые не загрузились (частичная загрузка)
+
+  // версия данных: бамп при каждом изменении data/*.json — по аналогии с ?v=
+  // у скриптов. Без неё браузер тянул бы устаревшие файлы из кеша; вариант
+  // «?t=Date.now()» отключал кеш целиком — 1,3 МБ качались при каждом открытии
+  const DATA_V = 2;
 
   const stripMarker = k => k.replace(/\s·\d+$/, '');
 
@@ -83,24 +89,29 @@ WM.groupsData = (() => {
   }
 
   async function load() {
-    try {
-      const loaded = await Promise.all(FILES.map(async f => {
-        const res = await fetch(`data/${f}.json?t=${Date.now()}`);
-        if (!res.ok) throw new Error(`${f}.json → HTTP ${res.status}`);
-        const text = await res.text();
-        return [f, text, JSON.parse(text)];
-      }));
-      for (const [f, text, raw] of loaded) {
+    // один сбойный файл не должен выкатывать весь каталог: грузим всё, что дали,
+    // сбойное перечисляем в failedFiles (страницы показывают предупреждение)
+    const results = await Promise.allSettled(FILES.map(async f => {
+      const res = await fetch(`data/${f}.json?v=${DATA_V}`);
+      if (!res.ok) throw new Error(`${f}.json → HTTP ${res.status}`);
+      const text = await res.text();
+      return [f, text, JSON.parse(text)];
+    }));
+    failedFiles = [];
+    for (let i = 0; i < FILES.length; i++) {
+      const r = results[i];
+      if (r.status === 'fulfilled') {
+        const [f, text, raw] = r.value;
         files.set(f, raw);
         originals.set(f, text);
         GROUPS.push(...build(raw, f));
+      } else {
+        failedFiles.push(FILES[i]);
+        console.error('Не удалось загрузить набор:', r.reason);
       }
-      state = 'ok';
-    } catch (err) {
-      state = 'error';
-      loadError = err;
-      console.error('Не удалось загрузить наборы слов:', err);
     }
+    if (files.size) state = 'ok';
+    else { state = 'error'; loadError = new Error('ни один файл данных не загрузился'); }
   }
 
   const ready = load();
@@ -128,6 +139,7 @@ WM.groupsData = (() => {
   }
 
   return { ready, FILES, GROUPS, files, get: id => GROUPS.find(g => g.id === id),
-           imgOf, setImage, changedFiles, stripMarker,
-           get state() { return state; }, get error() { return loadError; } };
+           imgOf, setImage, changedFiles, stripMarker, DATA_V,
+           get state() { return state; }, get error() { return loadError; },
+           get failed() { return failedFiles; } };
 })();

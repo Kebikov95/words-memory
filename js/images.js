@@ -28,7 +28,8 @@ WM.images = (() => {
   }
 
   // все варианты картинок по слову (для редактора «Другая картинка»):
-  // generator=search отдаёт до limit статей; offset листает выдачу дальше
+  // generator=search отдаёт до limit статей; offset листает выдачу дальше.
+  // null = сеть/сервер недоступны, [] = доступ есть, но картинок не нашлось
   async function fetchImageList(word, lang = 'it', { limit = 8, offset = 0 } = {}) {
     const host = WIKI[lang] || WIKI.en;
     const url = `https://${host}/w/api.php?action=query&format=json&origin=*` +
@@ -40,31 +41,42 @@ WM.images = (() => {
       const timer = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(url, { signal: ctrl.signal });
       clearTimeout(timer);
-      if (!res.ok) return [];
+      if (!res.ok) return null;
       const data = await res.json();
       const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
       return pages.map(p => p.thumbnail?.source).filter(Boolean);
-    } catch { /* сеть недоступна или ничего не нашли */ }
-    return [];
+    } catch { return null; /* сеть недоступна или таймаут */ }
   }
 
   // ищет первую картинку статьи по слову в соответствующей Википедии
   async function fetchImage(word, lang = 'it') {
     const list = await fetchImageList(word, lang, { limit: 3 });
-    return list[0] ?? null;
+    return list?.[0] ?? null;
   }
 
+  // Фолбэк картинки: событие error у <img> не всплывает, но ловится на document
+  // в фазе захвата — один слушатель на всё приложение (inline-обработчики из
+  // данных недопустимы: value приходит из словаря/импорта). Регистрируем сразу:
+  // модуль грузится раньше всех потребителей.
+  document.addEventListener('error', e => {
+    const img = e.target;
+    if (img?.tagName === 'IMG' && img.dataset.fb != null) {
+      const box = img.parentElement;
+      if (box) box.textContent = box.dataset.emoji || '📘';
+    }
+  }, true);
+
   // HTML картинки для карточки: base64 → url (с фолбэком) → эмодзи
+  const esc = s => WM.esc(String(s ?? ''));
   function renderPreview(image, word, tags, cls = 'word-img') {
     const emoji = image?.type === 'emoji' ? image.value : emojiForWord(word, tags);
     if (image?.type === 'base64') {
-      return `<div class="${cls}"><img src="${image.value}" alt=""></div>`;
+      return `<div class="${cls}"><img src="${esc(image.value)}" alt="" data-fb="1"></div>`;
     }
     if (image?.type === 'url') {
-      return `<div class="${cls}"><img src="${image.value}" alt="" loading="lazy"
-        onerror="this.parentElement.textContent='${emoji}'"></div>`;
+      return `<div class="${cls}" data-emoji="${esc(emoji)}"><img src="${esc(image.value)}" alt="" loading="lazy" data-fb="1"></div>`;
     }
-    return `<div class="${cls}">${emoji}</div>`;
+    return `<div class="${cls}">${esc(emoji)}</div>`;
   }
 
   function imageToBase64(file, maxSize = 400) {
@@ -78,7 +90,11 @@ WM.images = (() => {
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          const ctx = canvas.getContext('2d');
+          // прозрачный PNG без подложки превращается в чёрный квадрат в JPEG
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           resolve(canvas.toDataURL('image/jpeg', 0.85));
         };
         img.onerror = () => reject(new Error('Это не изображение'));

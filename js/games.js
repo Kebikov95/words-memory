@@ -85,14 +85,17 @@ WM.games = (() => {
 
       saidTokens = saidTokens.filter(t => !ARTICLES.has(t) || targetTokens.includes(t));
 
-      // одно слово: вхождение, порог 0.8 (точный или фонетический),
-      // коротким словом (≤4 букв) — достаточно расхождения в 1 букву
+      // одно слово: точное совпадение или порог 0.8 (точный или фонетический);
+      // коротким словом (≤4 букв) — достаточно расхождения в 1 букву, но первая
+      // буква обязана совпадать (иначе «cane» принимается за «pane», «tela» за «mela»).
+      // Вхождение подстрокой запрещено: «no» больше не считается «vino»
       if (targetTokens.length === 1) {
         const t = targetTokens[0];
         const s = saidTokens.join(' ');
-        if (s.includes(t) || t.includes(s)) return true;
+        if (!s) return false;
+        if (s === t) return true;
         const sim = simBest(s, t);
-        if (t.length <= 4) return sim >= 1 - 1 / Math.max(s.length, t.length);
+        if (t.length <= 4) return t[0] === s[0] && sim >= 1 - 1 / Math.max(s.length, t.length);
         return sim >= 0.8;
       }
 
@@ -221,6 +224,9 @@ WM.games = (() => {
     if (!f) return;
     f.textContent = text;
     f.className = 'game-feedback ' + (ok ? 'ok' : 'err');
+    // результат ответа должен быть слышен и скринридеру
+    f.setAttribute('role', 'status');
+    f.setAttribute('aria-live', 'polite');
   }
 
   function next(delay = 900) {
@@ -324,6 +330,11 @@ WM.games = (() => {
       if (firstEmpty) firstEmpty.classList.add('cur');
     }
 
+    // ответ на задание — один раз: флаг глушит повторные клики/Enter, пока
+    // идёт фидбек и отложенный переход к следующему слову
+    let answered = false;
+    const once = fn => () => { if (answered) return; fn(); };
+
     $('#as-clear').addEventListener('click', () => {
       placed.forEach(s => { s.textContent = ''; s.classList.remove('filled', 'cur'); s._item = null; });
       placed = [];
@@ -333,21 +344,24 @@ WM.games = (() => {
     });
 
     // пропуск: засчитывается как ошибка, слово показывается и озвучивается
-    $('#as-skip').addEventListener('click', () => {
+    $('#as-skip').addEventListener('click', once(() => {
+      answered = true;
       answerFeedback(false, `${target} — ${word.translation}`);
       recordAnswer(word, false);
       WM.tts.speak(target, session.lang);
       next(1600);
-    });
+    }));
 
-    $('#as-check').addEventListener('click', () => {
+    $('#as-check').addEventListener('click', once(() => {
       const answer = placed.map(s => s.textContent).join('');
+      if (!answer) return;
+      answered = true;
       const ok = norm(answer) === norm(target);
       answerFeedback(ok, `${target} — ${word.translation}`);
       recordAnswer(word, ok);
       WM.tts.speak(target, session.lang);
       next(ok ? 900 : 1600);
-    });
+    }));
 
     drawPool();
     updateCur();
@@ -357,13 +371,19 @@ WM.games = (() => {
   function renderDictation(t) {
     const { word } = t;
     const target = headForm(word); // инфинитив для наборов форм
+    // без голоса задание нерешаемо — предупреждаем и даём «Пропустить»
+    const voiceHint = WM.tts.currentVoice(session.lang)
+      ? ''
+      : '<p class="hint">Голос для этого языка не найден — озвучка может молчать. Нажмите «Прослушать ещё раз» или «Пропустить».</p>';
     area().innerHTML = `
       <div class="game-card">
         <div class="hint">Прослушайте и напишите слово</div>
         ${WM.images.renderPreview(word.image, word.word, word.tags, 'game-img')}
         <button class="icon-btn" id="dt-speak" aria-label="Прослушать ещё раз" title="Прослушать ещё раз">${ICONS.speaker}</button>
         <input type="text" class="game-input" id="dt-input" autocomplete="off" spellcheck="false" placeholder="Слово…">
+        ${voiceHint}
         <div class="game-actions">
+          <button class="btn btn-ghost" id="dt-skip">Пропустить</button>
           <button class="btn btn-primary" id="dt-check">Проверить</button>
         </div>
       </div>`;
@@ -371,17 +391,21 @@ WM.games = (() => {
     $('#dt-speak').addEventListener('click', () => WM.tts.speak(target, session.lang));
     later(() => WM.tts.speak(target, session.lang), 250);
 
-    const check = () => {
+    let answered = false;
+    const answer = (forced = false) => {
+      if (answered) return;
       const val = $('#dt-input').value;
-      if (!val.trim()) return;
-      const ok = norm(val) === norm(target);
+      if (!forced && !val.trim()) return;
+      answered = true;
+      const ok = !forced && norm(val) === norm(target);
       answerFeedback(ok, `${target} — ${word.translation}`);
       recordAnswer(word, ok);
       WM.tts.speak(target, session.lang);
       next(ok ? 900 : 1600);
     };
-    $('#dt-check').addEventListener('click', check);
-    $('#dt-input').addEventListener('keydown', e => { if (e.key === 'Enter') check(); });
+    $('#dt-skip').addEventListener('click', () => answer(true));
+    $('#dt-check').addEventListener('click', () => answer());
+    $('#dt-input').addEventListener('keydown', e => { if (e.key === 'Enter') answer(); });
     $('#dt-input').focus();
   }
 
@@ -408,7 +432,10 @@ WM.games = (() => {
         </div>
       </div>`;
 
+    let answered = false; // один ответ на задание — поздний результат отбрасывается
     const judge = heard => {
+      if (!session || answered) return; // результат пришёл после пропуска/выхода
+      answered = true;
       const ok = speakMatches(heard, target);
       const said = String(heard).split(' / ')[0].trim();
       answerFeedback(ok, `${target} — ${word.translation}${!ok && said ? ` · вы сказали: «${said}»` : ''}`);
@@ -418,6 +445,9 @@ WM.games = (() => {
     };
 
     $('#sp-skip').addEventListener('click', () => {
+      if (answered) return;
+      answered = true;
+      session?.rec?.abort?.(); // слушание прекращается вместе с заданием
       answerFeedback(false, `${target} — ${word.translation}`);
       recordAnswer(word, false);
       WM.tts.speak(target, session.lang);
@@ -429,9 +459,10 @@ WM.games = (() => {
     const mic = $('#sp-mic');
     const state = $('#sp-state');
     mic.addEventListener('click', () => {
-      if (mic.classList.contains('listening')) return;
+      if (mic.classList.contains('listening') || answered) return;
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SR();
+      session.rec = rec; // abort() из exit()/пропуска останавливает слушание
       rec.lang = session.lang === 'en' ? 'en-US' : 'it-IT';
       rec.interimResults = false;
       rec.maxAlternatives = 8;
@@ -454,13 +485,13 @@ WM.games = (() => {
     });
   }
 
-  // маленькая картинка для пар «картинка ↔ перевод»
+  // маленькая картинка для пар «картинка ↔ перевод»: слова без реальной картинки
+  // показываются текстом — 4 одинаковые заглушки превращали режим в угадывание
   function smallImage(word) {
     const img = word.image;
-    if (img?.type === 'base64' || img?.type === 'url') {
-      return `<img src="${img.value}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;mi-emoji&quot;>📘</span>'">`;
-    }
-    return `<span class="mi-emoji">${WM.images.emojiForWord(word.word, word.tags)}</span>`;
+    if (img?.type === 'base64') return `<img src="${esc(img.value)}" alt="" data-fb="1">`;
+    if (img?.type === 'url') return `<img src="${esc(img.value)}" alt="" loading="lazy" data-fb="1">`;
+    return `<span class="mi-word">${esc(headForm(word))}</span>`;
   }
 
   // Сопоставление парами (общая для match-word и match-image)
@@ -477,10 +508,12 @@ WM.games = (() => {
     session._match = { chunk, sel: null, wrong: new Set() };
 
     const leftHTML = chunk.map(w => withImages
-      ? `<button class="match-item" data-left="${w.id}">${smallImage(w)}</button>`
-      : `<button class="match-item" data-left="${w.id}">${esc(w.word)}</button>`).join('');
+      ? `<button class="match-item" data-left="${esc(w.id)}" data-emoji="${esc(headForm(w))}" aria-label="${esc(headForm(w))}">${smallImage(w)}</button>`
+      : `<button class="match-item" data-left="${esc(w.id)}">${esc(w.word)}</button>`).join('');
+    // правые плитки несут свой перевод: у слов-тёзок с одинаковым переводом
+    // любая из плиток считается верной парой
     const rightHTML = shuffle(chunk).map(w =>
-      `<button class="match-item" data-right="${w.id}">${esc(w.translation)}</button>`).join('');
+      `<button class="match-item" data-right="${esc(w.id)}" data-tr="${esc(w.translation)}">${esc(w.translation)}</button>`).join('');
 
     area().innerHTML = `
       <div class="game-card">
@@ -514,7 +547,7 @@ WM.games = (() => {
       const r = sel.side === 'left' ? item : sel.el;
       session._match.sel = null;
       const pairWord = chunk.find(w => w.id === l.dataset.left);
-      const ok = l.dataset.left === r.dataset.right;
+      const ok = !!pairWord && norm(r.dataset.tr) === norm(pairWord.translation);
       if (ok) {
         l.classList.add('done'); r.classList.add('done');
         l.disabled = r.disabled = true;
@@ -544,10 +577,15 @@ WM.games = (() => {
 
   function finish() {
     const pct = session.total ? Math.round((session.correct / session.total) * 100) : 0;
-    WM.storage.addStats(WM.app.state.uid, {
-      mode: session.mode, lang: session.lang,
-      total: session.total, correct: session.correct, percent: pct,
-    });
+    try {
+      WM.storage.addStats(WM.app.state.uid, {
+        mode: session.mode, lang: session.lang,
+        total: session.total, correct: session.correct, percent: pct,
+      });
+    } catch (e) {
+      // переполненное хранилище не должно прятать результаты тренировки
+      WM.app.toast(e.message, true);
+    }
 
     $('#res-emoji').textContent = pct === 100 ? '🏆' : pct >= 80 ? '🎉' : pct >= 50 ? '💪' : '🙂';
     $('#res-percent').textContent = pct + '%';
@@ -567,6 +605,7 @@ WM.games = (() => {
 
   function exit() {
     session?.timers?.forEach(clearTimeout);
+    session?.rec?.abort?.(); // микрофон не слушает после выхода
     session = null;
     WM.app.showView('app');
   }

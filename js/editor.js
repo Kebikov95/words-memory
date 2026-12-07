@@ -87,7 +87,8 @@ WM.editor = (() => {
       if (!w) continue;
       touched.add(`${L}:${norm(w)}`);
       for (const t of WM.storage.getWords(U)) {
-        if (norm(t.word) !== norm(w)) continue;
+        // язык обязателен: en «sale» (распродажа) и it «sale» (соль) — разные слова
+        if (t.lang !== L || norm(t.word) !== norm(w)) continue;
         WM.storage.patchWordField(U, t.id, { image });
         touched.add(`${t.lang}:${norm(t.word)}`);
       }
@@ -129,6 +130,7 @@ WM.editor = (() => {
     try {
       if (v.i + 1 >= v.list.length) {
         const more = await WM.images.fetchImageList(searchWord, spec.fetchLang, { offset: v.list.length });
+        if (more === null) { WM.app.toast('Википедия недоступна — проверьте соединение', true); return; }
         const have = new Set(v.list);
         for (const u of more) if (!have.has(u)) v.list.push(u);
       }
@@ -173,7 +175,8 @@ WM.editor = (() => {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     }
-    WM.app.toast(`Скачано файлов: ${changed.length} — замените ими файлы в папке data`);
+    // несколько подряд скачиваний браузер может спросить разрешением — честно предупреждаем
+    WM.app.toast(`Скачивается файлов: ${changed.length} — если браузер спросит разрешение, подтвердите его. Замените ими файлы в папке data`);
   }
 
   // ---------- отрисовка ----------
@@ -196,7 +199,13 @@ WM.editor = (() => {
     }
     if (WM.groupsData.state === 'error') {
       $('#page-images').innerHTML = `<div class="ed-head"><div class="ed-head-row">${back}<h3>Редактор картинок</h3></div></div>
-        <p class="hint" style="padding:20px 0">Наборы не загрузились — страница открыта без локального сервера (file://).</p>`;
+        <p class="hint" style="padding:20px 0">Наборы не загрузились: проверьте соединение. Если страница открыта как файл (file://) — нужен локальный сервер (python3 -m http.server 8080).</p>`;
+      $('#ed-back').addEventListener('click', () => WM.app.showPage('words'));
+      return;
+    }
+    if (WM.groupsData.failed.length) {
+      $('#page-images').innerHTML = `<div class="ed-head"><div class="ed-head-row">${back}<h3>Редактор картинок</h3></div></div>
+        <p class="hint" style="padding:20px 0">⚠ Не загрузились: ${esc(WM.groupsData.failed.join(', '))} — часть групп недоступна. Обновите страницу при стабильной сети.</p>`;
       $('#ed-back').addEventListener('click', () => WM.app.showPage('words'));
       return;
     }
@@ -242,6 +251,14 @@ WM.editor = (() => {
     return html;
   }
 
+  // «1 слово / 2 слова / 5 слов»
+  const pluralWords = n => {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return 'слово';
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'слова';
+    return 'слов';
+  };
+
   function blockHTML(block) {
     blockByKey.set(block.key, block);
     const words = blockWords(block);
@@ -260,7 +277,7 @@ WM.editor = (() => {
           <span class="ed-g-arrow">▸</span>
           <span class="ed-g-icon">${esc(block.meta.icon)}</span>
           <span class="ed-g-name">${esc(block.meta.name)}</span>
-          <span class="ed-g-count">${filtered.length} слов</span>
+          <span class="ed-g-count">${filtered.length} ${pluralWords(filtered.length)}</span>
         </button>
         ${body}
       </div>`;
@@ -296,9 +313,18 @@ WM.editor = (() => {
 
   function bind() {
     $('#ed-back').addEventListener('click', () => WM.app.showPage('words'));
+    // поиск перестраивает только тело: поле ввода не пересоздаётся, фокус и
+    // каретка остаются на месте; тело — с лёгким дебаунсом
+    let searchTimer = null;
     $('#ed-search').addEventListener('input', e => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
       query = e.target.value;
-      render(); // поиск перестраивает секции: совпадающие блоки раскрыты
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        $('#ed-body').innerHTML = sectionsHTML(buildStructure());
+        const inp = $('#ed-search');
+        if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {} }
+      }, 180);
     });
     $('#ed-body').addEventListener('click', onBodyClick);
     $('#ed-file').addEventListener('change', onFile);

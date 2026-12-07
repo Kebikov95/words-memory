@@ -606,6 +606,17 @@
     "img": ""
   },
   "ошибка": {
+    "en": {
+      "word": "bug",
+      "transcription": "bʌɡ",
+      "examples": [
+        {
+          "text": "There is an error in the code.",
+          "translation": "В коде есть ошибка."
+        }
+      ]
+    },
+    "img": "",
     "it": {
       "word": "errore",
       "transcription": "erˈroːre",
@@ -615,8 +626,7 @@
           "translation": "В коде есть ошибка."
         }
       ]
-    },
-    "img": ""
+    }
   },
   "код": {
     "en": {
@@ -728,19 +738,6 @@
         {
           "text": "La connessione è lenta oggi.",
           "translation": "Соединение сегодня медленное."
-        }
-      ]
-    },
-    "img": ""
-  },
-  "ошибка (в программе)": {
-    "en": {
-      "word": "bug",
-      "transcription": "bʌɡ",
-      "examples": [
-        {
-          "text": "There is an error in the code.",
-          "translation": "В коде есть ошибка."
         }
       ]
     },

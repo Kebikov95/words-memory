@@ -11,9 +11,8 @@ WM.srsPage = (() => {
 
   let pool = [];            // выбранные слова: {key, lang, word, transcription, translation, image, groupName}
   let queue = [];           // карточки текущей сессии (due-слова)
-  let session = null;       // { idx, correct, wrong, mistakes: [] }
+  let session = null;       // { idx, correct, wrong, mistakes: [], timer }
   let card = null;          // текущая карточка
-  let selVersion = 0;       // перерисовка списка статусов без сброса ввода
 
   const selKey = () => `wm_srs_sel_${WM.app.state.uid}`;
   const readSel = () => { try { return JSON.parse(localStorage.getItem(selKey())) || []; } catch { return []; } };
@@ -63,8 +62,12 @@ WM.srsPage = (() => {
       return;
     }
     if (WM.groupsData.state === 'error') {
-      box.innerHTML = '<p class="hint">Наборы не загрузились: откройте приложение через http-сервер (python3 -m http.server 8080).</p>';
+      box.innerHTML = '<p class="hint">Наборы не загрузились: проверьте соединение. Если страница открыта как файл (file://) — нужен локальный сервер (python3 -m http.server 8080).</p>';
       return;
+    }
+    if (WM.groupsData.failed.length) {
+      box.innerHTML = `<p class="hint">⚠ Не загрузились: ${esc(WM.groupsData.failed.join(', '))} — часть групп может отсутствовать. Обновите страницу при стабильной сети.</p>`;
+      // частичный каталог всё равно работоспособен — продолжаем рендер
     }
 
     buildPool();
@@ -74,8 +77,9 @@ WM.srsPage = (() => {
     const learning = pool.filter(w => WM.srs.isKnown(w.lang, w.word) && !WM.srs.isLearned(w.lang, w.word)).length;
 
     const LADDER_TEXT = 'Слова показываются по кривой забывания: 15 мин → 1 ч → 8 ч → 1 д → 2 д → 4 д → 8 д → ' +
-      '16 д → 1 мес → 3 мес → 6 мес → 12 мес. Ошибка возвращает слово в начало. ' +
-      'После верного ответа на шаге «12 мес» слово считается выученным.';
+      '16 д → 1 мес → 3 мес → 6 мес → 12 мес. Первый верный ответ назначает повторение ' +
+      'через 1 ч, ошибка возвращает слово на 15 мин. После верного ответа на шаге «12 мес» ' +
+      'слово считается выученным.';
 
     // выпадающие списки групп, разбивка по языкам
     const langBlock = (lang, title) => {
@@ -105,9 +109,9 @@ WM.srsPage = (() => {
           <span class="srs-info" tabindex="0" role="note" aria-label="${esc(LADDER_TEXT)}">ⓘ<span class="srs-info-pop">${esc(LADDER_TEXT)}</span></span>
         </h2>
         <div class="srs-stats">
-          <div class="stat-line"><span>Готово к повторению</span><b>${due.length}</b></div>
-          <div class="stat-line"><span>Учится</span><b>${learning}</b></div>
-          <div class="stat-line"><span>Выучено</span><b>✅ ${learned}</b></div>
+          <div class="stat-line"><span>Готово к повторению</span><b id="srs-due">${due.length}</b></div>
+          <div class="stat-line"><span>Учится</span><b id="srs-learning">${learning}</b></div>
+          <div class="stat-line"><span>Выучено</span><b id="srs-learned">✅ ${learned}</b></div>
         </div>
         <div class="srs-select-row">
           <button class="btn btn-ghost btn-sm" id="srs-sel-all">Выбрать все группы</button>
@@ -121,24 +125,13 @@ WM.srsPage = (() => {
         <button class="btn btn-accent btn-block" id="srs-start" ${due.length ? '' : 'disabled'}>
           Начать повторение${due.length ? ` (${due.length})` : ''}
         </button>
-        ${due.length ? '' : '<p class="hint">Нет слов, готовых к показу. Загляните позже — слова «дозреют» по своим интервалам.</p>'}
+        <p class="hint" id="srs-due-hint"></p>
       </div>
       <div id="srs-status"></div>`;
 
     renderStatus();
-
-    const updateCount = () => {
-      const checked = [...box.querySelectorAll('.srs-group-check:checked')];
-      $('#srs-sel-count').textContent = `Выбрано групп: ${checked.length} из ${allGroups().length}`;
-      for (const lang of ['it', 'en']) {
-        const el = box.querySelector(`[data-langcnt="${lang}"]`);
-        if (!el) continue;
-        const total = box.querySelectorAll(`.srs-group-check[data-lang="${lang}"]`).length;
-        const n = box.querySelectorAll(`.srs-group-check[data-lang="${lang}"]:checked`).length;
-        el.textContent = `выбрано ${n} из ${total}`;
-      }
-    };
     updateCount();
+    refreshSummary();
 
     box.querySelectorAll('.srs-group-check').forEach(cb =>
       cb.addEventListener('change', () => {
@@ -146,7 +139,7 @@ WM.srsPage = (() => {
         writeSel(ids);
         buildPool();
         updateCount();
-        $('#srs-start').disabled = !WM.srs.dueOf(pool).length;
+        refreshSummary();
         renderStatus();
       }));
     $('#srs-sel-all').addEventListener('click', () => toggleAll(true));
@@ -154,13 +147,51 @@ WM.srsPage = (() => {
     $('#srs-start').addEventListener('click', startSession);
   }
 
+  // «Выбрано групп: N из M» — общий и по каждому языку
+  function updateCount() {
+    const box = $('#page-srs');
+    if (!box) return;
+    const checked = box.querySelectorAll('.srs-group-check:checked').length;
+    $('#srs-sel-count').textContent = `Выбрано групп: ${checked} из ${allGroups().length}`;
+    for (const lang of ['it', 'en']) {
+      const el = box.querySelector(`[data-langcnt="${lang}"]`);
+      if (!el) continue;
+      const total = box.querySelectorAll(`.srs-group-check[data-lang="${lang}"]`).length;
+      const n = box.querySelectorAll(`.srs-group-check[data-lang="${lang}"]:checked`).length;
+      el.textContent = `выбрано ${n} из ${total}`;
+    }
+  }
+
+  // сводка (счётчики, кнопка, подсказка) — пересчитывается и при выборе групп,
+  // а не только при открытии страницы: иначе «Начать повторение» включается без числа
+  function refreshSummary() {
+    const dueN = WM.srs.dueOf(pool).length;
+    const learned = pool.filter(w => WM.srs.isLearned(w.lang, w.word)).length;
+    const learning = pool.filter(w => WM.srs.isKnown(w.lang, w.word) && !WM.srs.isLearned(w.lang, w.word)).length;
+    const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    set('#srs-due', dueN);
+    set('#srs-learning', learning);
+    set('#srs-learned', `✅ ${learned}`);
+    const btn = $('#srs-start');
+    if (btn) {
+      btn.disabled = !dueN;
+      btn.textContent = `Начать повторение${dueN ? ` (${dueN})` : ''}`;
+    }
+    const hint = $('#srs-due-hint');
+    if (hint) {
+      hint.textContent = !readSel().length
+        ? 'Отметьте группы ниже — из них соберётся буфер повторения.'
+        : dueN ? '' : 'Нет слов, готовых к показу. Загляните позже — слова «дозреют» по своим интервалам.';
+    }
+  }
+
   function toggleAll(on) {
     const ids = on ? allGroups().map(g => g.id) : [];
     writeSel(ids);
     boxChecks(ids);
     buildPool();
-    $('#srs-sel-count').textContent = `Выбрано групп: ${ids.length} из ${allGroups().length}`;
-    $('#srs-start').disabled = !WM.srs.dueOf(pool).length;
+    updateCount();
+    refreshSummary();
     renderStatus();
   }
 
@@ -227,14 +258,23 @@ WM.srsPage = (() => {
   // ---------- сессия ----------
 
   function startSession() {
+    clearTimeout(session?.timer);
     buildPool();
     queue = WM.srs.dueOf(pool);
     if (!queue.length) return;
-    session = { idx: 0, correct: 0, wrong: 0, mistakes: [] };
+    session = { idx: 0, correct: 0, wrong: 0, mistakes: [], timer: null, quotaWarned: false };
     render();
   }
 
+  // вызывается при уходе со страницы (app.showPage): снять отложенный показ
+  // карточки и остановить озвучку — иначе слово произносится с другой страницы
+  function leave() {
+    if (session) clearTimeout(session.timer);
+    WM.tts.stop?.();
+  }
+
   function endSession() {
+    clearTimeout(session?.timer);
     const s = session;
     session = card = null;
     const box = $('#page-srs');
@@ -254,6 +294,7 @@ WM.srsPage = (() => {
   }
 
   function renderSession(box) {
+    if (!session) return; // таймер сработал после выхода из сессии
     if (session.idx >= queue.length) return endSession();
     card = queue[session.idx];
     const w = card;
@@ -282,7 +323,7 @@ WM.srsPage = (() => {
           <span class="srs-hint-forgot">${swipeSetting() === 'right' ? '←' : '→'} не помню</span>
           <span class="srs-hint-rem">${swipeSetting() === 'right' ? '→' : '←'} помню</span>
         </div>
-        <div class="srs-feedback hidden" id="srs-feedback"></div>
+        <div class="srs-feedback hidden" id="srs-feedback" role="status" aria-live="polite"></div>
       </div>`;
 
     bindCard(box);
@@ -315,7 +356,11 @@ WM.srsPage = (() => {
     card = null; // защита от двойного ответа
     document.activeElement?.blur?.(); // снять фокус/курсор с нажатого варианта
     WM.tts.speak(w.word, w.lang); // озвучка после каждого ответа
-    WM.srs[isCorrect ? 'correct' : 'wrong'](w.lang, w.word);
+    const saved = WM.srs[isCorrect ? 'correct' : 'wrong'](w.lang, w.word);
+    if (saved === null && !session.quotaWarned) {
+      session.quotaWarned = true;
+      WM.app.toast('Хранилище браузера заполнено — прогресс повторения не сохраняется', true);
+    }
     isCorrect ? session.correct++ : session.wrong++;
     if (!isCorrect) session.mistakes.push(w);
     // ошибочное слово возвращается в конец очереди — ещё одно повторение в этой же сессии
@@ -332,7 +377,8 @@ WM.srsPage = (() => {
     if (bar) bar.style.width = `${Math.round((session.idx + 1) * 100 / queue.length)}%`;
 
     session.idx++;
-    setTimeout(() => renderSession($('#page-srs')), 900);
+    clearTimeout(session.timer);
+    session.timer = setTimeout(() => renderSession($('#page-srs')), 900);
   }
 
   function bindCard(box) {
@@ -343,27 +389,28 @@ WM.srsPage = (() => {
         answer(norm(btn.dataset.tr) === norm(card.translation));
       }));
 
-    // свайп по карточке
+    // свайп по карточке: ответ — только явный горизонтальный жест (вертикальный
+    // палец уходит при обычной прокрутке страницы)
     const zone = $('#srs-card');
-    let x0 = null;
-    zone.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+    let x0 = null, y0 = null;
+    zone.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
     zone.addEventListener('touchend', e => {
-      if (x0 == null) return;
-      const dx = e.changedTouches[0].clientX - x0;
-      x0 = null;
-      if (Math.abs(dx) < 60) return;
+      const dx = x0 == null ? 0 : e.changedTouches[0].clientX - x0;
+      const dy = y0 == null ? 0 : e.changedTouches[0].clientY - y0;
+      x0 = y0 = null;
+      zone.style.transform = ''; // карточка возвращается на место при любом исходе
+      if (Math.abs(dx) < 60 || Math.abs(dx) <= 1.5 * Math.abs(dy)) return;
       const rememberRight = swipeSetting() === 'right';
-      const remembered = (dx > 0) === rememberRight;
-      answer(remembered);
+      answer((dx > 0) === rememberRight);
     }, { passive: true });
     zone.addEventListener('touchmove', e => {
       if (x0 == null) return;
       const dx = e.touches[0].clientX - x0;
       zone.style.transform = `translateX(${Math.max(-40, Math.min(40, dx))}px)`;
     }, { passive: true });
-    zone.addEventListener('touchcancel', () => { x0 = null; zone.style.transform = ''; });
+    zone.addEventListener('touchcancel', () => { x0 = y0 = null; zone.style.transform = ''; });
 
-    $('#srs-exit').addEventListener('click', () => { session = card = null; render(); });
+    $('#srs-exit').addEventListener('click', () => { clearTimeout(session?.timer); session = card = null; render(); });
 
     $('#srs-w-speak').addEventListener('click', () => {
       if (card) WM.tts.speak(card.word, card.lang);
@@ -372,5 +419,5 @@ WM.srsPage = (() => {
 
   function init() {}
 
-  return { init, render };
+  return { init, render, leave };
 })();

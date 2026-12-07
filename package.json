@@ -13,7 +13,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
-    "monocart-reporter": "^2.5.0"
+    "monocart-reporter": "2.15.1"
   },
   "allowScripts": {
     "playwright": true,

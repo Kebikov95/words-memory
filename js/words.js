@@ -50,8 +50,26 @@ WM.words = (() => {
 
     // карточки
     $('#words-grid').innerHTML = words.map((w, i) => cardHTML(w, i)).join('');
+    // пустое состояние честно различает «словарь пуст» и «фильтр ничего не нашёл»
+    const q = $('#inp-search').value.trim();
+    const tag = $('#sel-tag').value;
+    const filterActive = !!(q || tag);
     $('#empty-state').classList.toggle('hidden', words.length > 0);
     $('#words-grid').classList.toggle('hidden', words.length === 0);
+    if (!words.length) {
+      const btn = $('#btn-add-first');
+      if (filterActive) {
+        $('#empty-state h2').textContent = 'Ничего не найдено';
+        $('#empty-state p').textContent = 'Таких слов в словаре нет — измените запрос или сбросьте фильтры.';
+        btn.dataset.mode = 'reset';
+        btn.textContent = 'Сбросить фильтры';
+      } else {
+        $('#empty-state h2').textContent = 'Здесь пока пусто';
+        $('#empty-state p').textContent = 'Добавьте первое слово — картинка, перевод и примеры подтянутся автоматически.';
+        btn.dataset.mode = 'add';
+        btn.textContent = 'Добавить первое слово';
+      }
+    }
 
     // действия карточек
     $('#words-grid').querySelectorAll('[data-act]').forEach(btn => {
@@ -130,6 +148,13 @@ WM.words = (() => {
     $('#w-examples').innerHTML = '';
     const examples = word?.examples?.length ? word.examples : [{}];
     examples.forEach(e => addExampleRow(e.text, e.translation, e.lang));
+    // подсказка честная: авто-подбор работает только у новых слов
+    const hint = $('#w-image-hint');
+    if (hint) hint.textContent = word
+      ? (word.image
+        ? 'Текущая картинка сохранится. Загрузите файл, чтобы заменить, или нажмите «Убрать».'
+        : 'У слова нет картинки — загрузите свою; автоподбор для существующих слов не запускается.')
+      : 'По умолчанию картинка подберётся автоматически после сохранения.';
     drawImagePreview();
     $('#modal-word').showModal();
     $('#w-word').focus();
@@ -178,25 +203,37 @@ WM.words = (() => {
 
     const data = { lang, word, transcription, translation, examples, tags };
     let saved;
-
-    if (editId) {
-      const image = (imgDraft === 'auto' || imgDraft === 'none') ? null : imgDraft;
-      saved = WM.storage.updateWord(U, editId, { ...data, image });
-    } else {
-      saved = WM.storage.addWord(U, { ...data, image: null });
+    try {
+      if (editId) {
+        const image = (imgDraft === 'auto' || imgDraft === 'none') ? null : imgDraft;
+        saved = WM.storage.updateWord(U, editId, { ...data, image });
+      } else {
+        saved = WM.storage.addWord(U, { ...data, image: null });
+      }
+    } catch (e) {
+      // хранилище переполнено: слово не сохранено, модалку не закрываем —
+      // пользователь может выгрузить словарь и почистить
+      WM.app.toast(e.message, true);
+      return;
     }
 
     $('#modal-word').close();
     render();
     WM.app.toast(editId ? 'Слово обновлено' : 'Слово добавлено');
 
-    // автоподбор картинки — тихо, в фоне
+    // автоподбор картинки — тихо, в фоне; перед записью перечитываем слово:
+    // пользователь мог успеть поставить свою картинку, пока запрос летел
     const needImage = (imgDraft === 'auto' && !editId) || (imgDraft === 'auto' && !saved.image);
     if (needImage) {
       const url = await WM.images.fetchImage(word, lang);
       if (url) {
-        WM.storage.patchWordField(U, saved.id, { image: { type: 'url', value: url } });
-        render();
+        const fresh = WM.storage.getWords(U).find(w => w.id === saved.id);
+        if (fresh && !fresh.image) {
+          try {
+            WM.storage.patchWordField(U, saved.id, { image: { type: 'url', value: url } });
+            render();
+          } catch (e) { WM.app.toast(e.message, true); }
+        }
       }
     }
   }
@@ -228,12 +265,14 @@ WM.words = (() => {
   }
 
   const BULK_COLS = 4;
+  const BULK_COL_NAMES = ['Слово / фраза', 'Перевод', 'Пример', 'Перевод примера'];
 
   // собрать/обновить сетку: 20 строк по умолчанию, дорастает под вставку
   function buildBulkGrid(rows = 20) {
     const body = $('#bulk-grid-body');
     while (body.children.length < rows) {
       const tr = document.createElement('tr');
+      const r = body.children.length + 1;
       for (let c = 0; c < BULK_COLS; c++) {
         const td = document.createElement('td');
         const inp = document.createElement('input');
@@ -241,6 +280,8 @@ WM.words = (() => {
         inp.dataset.col = c;
         inp.autocomplete = 'off';
         inp.spellcheck = false;
+        // у каждого поля есть доступное имя — иначе сетка из 80 input молчит для скринридера
+        inp.setAttribute('aria-label', `${BULK_COL_NAMES[c]}, строка ${r}`);
         td.appendChild(inp);
         tr.appendChild(td);
       }
@@ -301,44 +342,47 @@ WM.words = (() => {
     const rows = collectBulkRows().filter(cells => cells[0]);
     if (!rows.length) { WM.app.toast('Таблица пуста — заполните слово хотя бы в одной строке', true); return; }
 
-    // дедупликация: повторная вставка той же таблицы не плодит копии
-    const existing = new Set(WM.storage.getWords(U)
-      .filter(w => w.lang === lang)
-      .map(w => `${w.word.trim().toLowerCase()}|${(w.translation || '').trim().toLowerCase()}`));
-    const addedWords = [];
-    let skipped = 0;
-    for (const cells of rows) {
-      const key = `${cells[0].toLowerCase()}|${(cells[1] || '').trim().toLowerCase()}`;
-      if (existing.has(key)) { skipped++; continue; }
-      existing.add(key);
-      const parsed = {
-        word: cells[0],
-        translation: cells[1] || '',
-        examples: cells[2] ? [{ text: cells[2], translation: cells[3] || '' }] : [],
-      };
-      WM.storage.addWord(U, { lang, ...parsed, image: null, tags: [] });
-      addedWords.push(parsed.word);
+    // одной записью: каждая строка через addWord писала бы весь словарь заново
+    // (при переполненном хранилище часть слов молча терялась)
+    const items = rows.map(cells => ({
+      lang,
+      word: cells[0],
+      translation: cells[1] || '',
+      transcription: '',
+      examples: cells[2] ? [{ text: cells[2], translation: cells[3] || '', lang }] : [],
+      tags: [],
+    }));
+    let res;
+    try {
+      res = WM.storage.addWordsBatch(U, items);
+    } catch (err) {
+      WM.app.toast(err.message, true); // хранилище заполнено — ничего не добавлено
+      return;
     }
+    const { added, skipped } = res;
     $('#modal-bulk').close();
     buildBulkGrid(20);
     [...$('#bulk-grid-body').querySelectorAll('input')].forEach(i => { i.value = ''; });
     render();
-    WM.app.toast(`Добавлено слов: ${addedWords.length}${skipped ? ` · уже были: ${skipped}` : ''}`);
+    WM.app.toast(`Добавлено слов: ${added}${skipped ? ` · уже были: ${skipped}` : ''}`);
+    if (!added) return;
 
-    // фоновый автоподбор картинок для первых 8 слов без картинки — как в группах
-    if (addedWords.length) {
-      (async () => {
-        const fresh = addedWords.slice(0, 8);
-        for (const word of fresh) {
-          const url = await WM.images.fetchImage(word, lang);
+    // фоновый автоподбор картинок для первых 8 новых слов без картинки — как в группах
+    (async () => {
+      try {
+        for (const cells of rows.slice(0, 8)) {
+          const url = await WM.images.fetchImage(cells[0], lang);
           if (!url) continue;
+          // перечитываем: у слова уже могла появиться своя картинка
           const saved = WM.storage.getWords(U).find(x =>
-            x.lang === lang && x.word.toLowerCase() === word.toLowerCase() && !x.image);
-          if (saved) WM.storage.patchWordField(U, saved.id, { image: { type: 'url', value: url } });
+            x.lang === lang && x.word.toLowerCase() === cells[0].toLowerCase());
+          if (saved && !saved.image) WM.storage.patchWordField(U, saved.id, { image: { type: 'url', value: url } });
         }
         render();
-      })();
-    }
+      } catch (err) {
+        WM.app.toast(err.message, true); // хранилище заполнено — прогресс картинок не сохранить
+      }
+    })();
   }
 
   // ---------- инициализация ----------
@@ -348,12 +392,26 @@ WM.words = (() => {
     $('#form-word').addEventListener('submit', saveWord);
     $('#form-bulk').addEventListener('submit', saveBulk);
     $('#w-word').addEventListener('input', drawImagePreview);
-    $('#inp-search').addEventListener('input', render);
+    // поиск перерисовывает весь словарь — на каждый символ это дорого при
+    // сотнях слов, поэтому ждём паузу в вводе (тесты ждут автожданием)
+    let searchTimer = null;
+    $('#inp-search').addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(render, 150);
+    });
     $('#sel-tag').addEventListener('change', render);
     // «+» — вставка таблицы/списка (основной путь добавления);
     // одиночная форма доступна по ссылке в модалке и маленькой кнопке тулбара
     $('#btn-add-word').addEventListener('click', () => $('#modal-bulk').showModal());
-    $('#btn-add-first').addEventListener('click', () => $('#modal-bulk').showModal());
+    $('#btn-add-first').addEventListener('click', e => {
+      if (e.currentTarget.dataset.mode === 'reset') {
+        $('#inp-search').value = '';
+        $('#sel-tag').value = '';
+        render();
+      } else {
+        $('#modal-bulk').showModal();
+      }
+    });
     $('#btn-bulk-single').addEventListener('click', () => {
       $('#modal-bulk').close();
       openWordModal();

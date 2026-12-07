@@ -11,9 +11,13 @@ WM.tts = (() => {
   const CHROMIUM = /Chrom|Edg\//.test(navigator.userAgent);
   const exact = lang => (lang === 'it' ? 'it-it' : 'en-us');
 
-  function refreshVoices() { voices = speechSynthesis.getVoices(); }
+  function refreshVoices() {
+    if (!supported()) { voices = []; return; }
+    voices = speechSynthesis.getVoices();
+  }
 
   function init() {
+    if (!supported()) return; // нет API (старый Firefox и др.) — молча работаем без озвучки
     refreshVoices();
     speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
   }
@@ -71,14 +75,17 @@ WM.tts = (() => {
       warned = true;
       WM.app?.toast?.(`Системный голос для языка «${lang}» не найден — озвучка может звучать неточно`);
     }
-    // без паузы после cancel движок иногда стартует фразу с искажениями
-    setTimeout(() => speechSynthesis.speak(u), 60);
+    // без паузы после cancel движок иногда стартует фразу с искажениями;
+    // token отсекает отложенный старт, если за 60 мс пришёл новый запрос
+    const token = chainToken;
+    setTimeout(() => { if (token === chainToken) speechSynthesis.speak(u); }, 60);
   }
 
   // слово, затем примеры — строго по очереди: в Chromium фразы из общей
   // очереди проигрываются с ускорением, поэтому запускаем следующую
   // только после onend предыдущей
   function speakSequence(items) {
+    if (!supported()) return;
     if (!Array.isArray(items)) items = [items];
     items = items.filter(it => it?.text);
     if (!items.length) return;
@@ -101,5 +108,5 @@ WM.tts = (() => {
 
   const supported = () => 'speechSynthesis' in window;
 
-  return { init, speak, speakSequence, supported, currentVoice };
+  return { init, speak, speakSequence, stop, supported, currentVoice };
 })();

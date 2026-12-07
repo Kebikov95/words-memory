@@ -16,6 +16,7 @@ WM.text = (() => {
 
   let selected = new Set();   // слова, отмеченные для изучения (word-строки)
   let selInit = false;        // selected уже восстановлен из хранилища
+  let selLang = null;         // язык, под который построен выбор (смена → пересборка)
   let text = '';              // сгенерированный текст
   let busy = false;           // идёт генерация/перевод
   let generating = false;     // окно текста показывает спиннер
@@ -25,8 +26,10 @@ WM.text = (() => {
     .replace(/[.,!?;:'"()«»…*]/g, '').replace(/\s+/g, ' ');
   const words = () => WM.storage.getWords(WM.app.state.uid).filter(w => w.lang === WM.app.state.lang);
   const level = () => {
-    const v = localStorage.getItem(K_LEVEL);
-    return LEVELS.includes(v) ? v : LEVELS[0];
+    try {
+      const v = localStorage.getItem(K_LEVEL);
+      return LEVELS.includes(v) ? v : LEVELS[0];
+    } catch { return LEVELS[0]; } // localStorage может быть запрещён
   };
   const langName = () => WM.app.state.lang === 'en' ? 'английском' : 'итальянском';
   const langPair = () => `${WM.app.state.lang}|ru`;
@@ -46,11 +49,29 @@ WM.text = (() => {
   }
 
   async function mmTranslate(chunk) {
-    const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${langPair()}`);
-    const j = await r.json();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000); // зависший запрос не должен вечно крутить «Перевожу…»
+    let j;
+    try {
+      const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${langPair()}`, { signal: ctrl.signal });
+      if (!r.ok) throw new Error(`сервис перевода вернул HTTP ${r.status}`);
+      j = await r.json();
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('нет ответа от сервиса перевода — проверьте сеть');
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+    // лимит бесплатных запросов: сервис отвечает 200, но текстом-предупреждением на английском
+    if (j?.responseStatus != null && String(j.responseStatus) !== '200') {
+      throw new Error('лимит бесплатного перевода исчерпан — попробуйте позже или сократите текст');
+    }
     const t = j?.responseData?.translatedText;
     if (!t) throw new Error('сервис перевода не ответил');
-    return t;
+    // MyMemory иногда возвращает HTML-сущности — показываем их как символы
+    return String(t)
+      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+      .replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
   }
 
   async function translate(textIn) {
@@ -87,16 +108,35 @@ WM.text = (() => {
         }
       } catch { /* Chrome AI не сработал — пробуем OpenRouter */ }
     }
-    const key = localStorage.getItem(K_KEY);
+    let key = null;
+    try { key = localStorage.getItem(K_KEY); } catch { /* хранилище запрещено */ }
     if (!key) return null; // нет доступного сервиса — показываем подсказку
-    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: localStorage.getItem(K_MODEL) || 'google/gemini-2.0-flash-exp:free',
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    let r;
+    try {
+      r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: (localStorage.getItem(K_MODEL) || 'google/gemini-2.0-flash-exp:free'),
+          messages: [{ role: 'user', content: prompt }],
+        }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      throw new Error(e.name === 'AbortError'
+        ? 'OpenRouter не отвечает — проверьте сеть'
+        : 'нет сети — проверьте соединение');
+    } finally {
+      clearTimeout(timer);
+    }
+    // причина отказа важнее общего «нужен Chrome»: неверный ключ и лимит чинятся пользователем
+    if (!r.ok) {
+      if (r.status === 401) throw new Error('ключ OpenRouter отклонён — проверьте его на openrouter.ai/keys');
+      if (r.status === 429) throw new Error('лимит запросов OpenRouter исчерпан — попробуйте позже');
+      throw new Error(`OpenRouter вернул HTTP ${r.status}`);
+    }
     const j = await r.json();
     const c = j?.choices?.[0]?.message?.content;
     return c || null;
@@ -137,13 +177,27 @@ ${rules}
   function render(box) {
     boxEl = box;
     const list = words();
-    if (!selInit) {
+    const lang = WM.app.state.lang;
+    if (!selInit || selLang !== lang) {
+      // (пере)инициализация выбора: null («не задано») — все слова отмечены;
+      // '[]' — осознанный пустой выбор; сохранённый выбор другого языка
+      // не пересекается со списком — стартуем со всеми
       try {
-        const saved = JSON.parse(localStorage.getItem(K_SEL) || '[]');
-        selected = new Set(saved.filter(w => list.some(x => x.word === w)));
-      } catch { /* повреждённый JSON — стартуем со всеми */ }
-      if (!selected.size) selected = new Set(list.map(x => x.word));
+        const raw = localStorage.getItem(K_SEL);
+        if (raw === null) selected = new Set(list.map(x => x.word));
+        else {
+          const saved = JSON.parse(raw);
+          selected = new Set((Array.isArray(saved) ? saved : []).filter(w => list.some(x => x.word === w)));
+          if (saved.length && !selected.size) selected = new Set(list.map(x => x.word));
+        }
+      } catch { selected = new Set(list.map(x => x.word)); }
       selInit = true;
+      selLang = lang;
+    } else {
+      // словарь мог измениться, пока страница не открыта: выделение не должно
+      // опережать список («Выбрано: 7 из 6»)
+      const dict = new Set(list.map(x => x.word));
+      selected = new Set([...selected].filter(w => dict.has(w)));
     }
     // восстанавливаем последний сгенерированный текст
     try { text = localStorage.getItem(K_TEXT) || text; } catch { /* приватный режим */ }
@@ -183,13 +237,14 @@ ${rules}
       <div id="tx-hint"></div>
       <div id="tx-out">${generating ? '<div class="tx-loading"><span class="tx-spinner"></span><span>Генерирую текст…</span></div>' : (text ? renderText(text) : '')}</div>
       <div class="text-actions">
-        <button class="btn btn-ghost btn-sm" id="tx-sel-tr">Перевести выделенное</button>
-        <button class="btn btn-primary btn-sm" id="tx-tr">Перевод</button>
+        <button class="btn btn-ghost btn-sm" id="tx-sel-tr" ${busy ? 'disabled' : ''}>Перевести выделенное</button>
+        <button class="btn btn-primary btn-sm" id="tx-tr" ${busy ? 'disabled' : ''}>Перевод</button>
       </div>
-      <div id="tx-translation" class="text-translation"></div>`;
+      <div id="tx-translation" class="text-translation" role="status" aria-live="polite"></div>`;
 
-    $('#tx-sel-all').addEventListener('click', () => { selected = new Set(list.map(x => x.word)); render(box); });
-    $('#tx-sel-none').addEventListener('click', () => { selected = new Set(); render(box); });
+    const saveSel = () => { try { localStorage.setItem(K_SEL, JSON.stringify([...selected])); } catch {} };
+    $('#tx-sel-all').addEventListener('click', () => { selected = new Set(list.map(x => x.word)); saveSel(); render(box); });
+    $('#tx-sel-none').addEventListener('click', () => { selected = new Set(); saveSel(); render(box); });
     $('#tx-level').addEventListener('change', e => { localStorage.setItem(K_LEVEL, e.target.value); });
     $('#tx-gen').addEventListener('click', generate);
     $('#tx-sel-tr').addEventListener('click', translateSelection);
@@ -215,37 +270,60 @@ ${rules}
       boldPhrases.add(norm(inner));
       return inner;
     }).replace(/\*/g, ''); // одиночные звёздочки не показываем
-    // токен относится к жирной фразе или изучаемому слову по границе слов
-    // (покрывает и фразы с артиклями: «la», «metà» ∈ «la metà»)
-    const isBoldToken = bare => !!bare && [...phrases, ...boldPhrases]
-      .some(p => p === bare || (' ' + p + ' ').includes(' ' + bare + ' '));
-    return prepared.split(/(\s+)/).map(tok => {
+    // Слова и фразы выделяются только ЦЕЛИКОМ и без учёта регистра: «Pane» = «pane»,
+    // фраза «in ritardo» — двумя подряд идущими словами, а не каждым предлогом «in»
+    const tokens = prepared.split(/(\s+)/);
+    const bareOf = tok => tok.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    const wordIdx = [];
+    const bareBy = new Map();
+    tokens.forEach((tok, i) => {
+      if (!tok.trim()) return;
+      const bare = bareOf(tok);
+      bareBy.set(i, bare);
+      wordIdx.push(i);
+    });
+    const isBold = new Set(); // индексы в tokens
+    for (const p of [...phrases, ...boldPhrases]) {
+      const pw = p.split(' ').filter(Boolean);
+      if (!pw.length) continue;
+      for (let s = 0; s + pw.length <= wordIdx.length; s++) {
+        let ok = true;
+        for (let k = 0; k < pw.length; k++) {
+          if (norm(bareBy.get(wordIdx[s + k]) ?? '') !== pw[k]) { ok = false; break; }
+        }
+        if (ok) for (let k = 0; k < pw.length; k++) isBold.add(wordIdx[s + k]);
+      }
+    }
+    return tokens.map((tok, i) => {
       if (!tok.trim()) return esc(tok);
-      const bare = tok.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-      const isBold = isBoldToken(bare);
-      return `<span class="tw${isBold ? ' study' : ''}" data-word="${esc(bare)}">` +
-        (isBold ? `<strong>${esc(tok)}</strong>` : esc(tok)) + `</span>`;
+      const bare = bareBy.get(i) ?? '';
+      if (!bare) return esc(tok); // тире и многоточия не кликабельны и не жирные
+      const bold = isBold.has(i);
+      // кнопка, а не span: слово доступно Tab-ом и активируется Enter/Space
+      return `<button type="button" class="tw${bold ? ' study' : ''}" data-word="${esc(bare)}">` +
+        (bold ? `<strong>${esc(tok)}</strong>` : esc(tok)) + `</button>`;
     }).join('');
   }
 
   // ---------- действия ----------
 
   async function generate() {
+    if (busy) return; // без флага второй клик запускал параллельный запрос
+    busy = generating = true;
     const list = words().filter(w => selected.has(w.word)).map(w => w.word);
     const lvl = level();
     localStorage.setItem(K_LEVEL, lvl);
     localStorage.setItem(K_SEL, JSON.stringify([...selected]));
-    generating = true;
     let hint = '';
     render(boxEl);
     try {
       const res = await aiGenerate(buildPrompt(list, lvl));
       if (!res) {
-        hint = `<p class="hint">Генерация недоступна: нужен Chrome 138+ со встроенным AI
-          или ключ <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a>:
-          <input id="tx-key" type="password" placeholder="API-ключ" autocomplete="off">
-          <button id="tx-key-save" class="btn btn-ghost btn-sm">Сохранить ключ</button>.
-          Перевод по клику на слово и «Перевод» работают и без этого.</p>`;
+        hint = `<div class="hint tx-key-hint">Генерация недоступна: нужен Chrome 138+ со встроенным AI
+          или ключ <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a>.
+          <div class="tx-key-row"><input id="tx-key" type="password" placeholder="API-ключ" autocomplete="off">
+          <button id="tx-key-save" class="btn btn-ghost btn-sm">Сохранить ключ</button></div>
+          Перевод по клику на слово и «Перевод» работают и без этого.</div>`;
       } else {
         text = res.replace(/^\s*(Текст|Text)[:.]\s*/i, '').trim();
         localStorage.setItem(K_TEXT, text);
@@ -253,7 +331,7 @@ ${rules}
     } catch (e) {
       hint = `<p class="hint">Ошибка генерации: ${esc(e.message)}</p>`;
     }
-    generating = false;
+    busy = generating = false;
     render(boxEl);
     if (hint) {
       $('#tx-hint').innerHTML = hint;
@@ -278,26 +356,46 @@ ${rules}
     }
   }
 
+  // блокировка кнопок на время перевода: повторные клики не роняют панель
+  // (полный render не годится — он бы стёр «Перевожу текст…»)
+  const setBusy = on => {
+    busy = on;
+    for (const id of ['#tx-tr', '#tx-sel-tr']) {
+      const b = $(id);
+      if (b) b.disabled = on;
+    }
+    const g = $('#tx-gen');
+    if (g) g.disabled = on || !selected.size;
+  };
+
   async function translateSelection() {
+    if (busy) return;
     const s = String(window.getSelection() ?? '').trim();
     if (!s) { WM.app.toast('Выделите текст в тексте', true); return; }
+    setBusy(true);
     const panel = $('#tx-translation');
     panel.innerHTML = `<div class="tr-line">Перевод выделенного…</div>`;
     try {
       panel.innerHTML = `<div class="tr-line">«${esc(s)}» — ${esc(await translate(s))}</div>`;
     } catch (e) {
       panel.innerHTML = `<div class="tr-line">Перевод не удался: ${esc(e.message)}</div>`;
+    } finally {
+      setBusy(false);
     }
   }
 
   async function translateAll() {
+    if (busy) return;
     if (!text) { WM.app.toast('Сначала создайте текст', true); return; }
+    setBusy(true);
     const panel = $('#tx-translation');
     panel.innerHTML = `<div class="tr-line">Перевожу текст…</div>`;
     try {
       panel.innerHTML = `<div class="tr-line">${esc(await translate(text))}</div>`;
     } catch (e) {
       panel.innerHTML = `<div class="tr-line">Перевод не удался: ${esc(e.message)}</div>`;
+    } finally {
+      setBusy(false);
     }
   }
 

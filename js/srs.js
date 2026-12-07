@@ -30,10 +30,27 @@ WM.srs = (() => {
 
   const storeKey = () => `wm_srs_${WM.app.state.uid}`;
 
-  const read = () => { try { return JSON.parse(localStorage.getItem(storeKey())) || {}; } catch { return {}; } };
+  // Кеш распарсенного хранилища: статус-лист зовёт entry/statusLabel по одному на
+  // каждое слово, и без кеша JSON.parse гоняется тысячи раз за рендер (секунды
+  // на больших наборах). Кеш живёт до первой записи или смены профиля.
+  let cache = null;
+  let cacheUid = null;
+
+  const read = () => {
+    if (cache && cacheUid === WM.app.state.uid) return cache;
+    let data = {};
+    try { data = JSON.parse(localStorage.getItem(storeKey())) || {}; }
+    catch { data = {}; }
+    cache = data;
+    cacheUid = WM.app.state.uid;
+    return cache;
+  };
   const write = data => {
-    try { localStorage.setItem(storeKey(), JSON.stringify(data)); }
-    catch { /* переполнение localStorage — не критично */ }
+    try {
+      localStorage.setItem(storeKey(), JSON.stringify(data));
+      cache = data; // запись всегда валидирует кеш
+      return true;
+    } catch { return false; /* переполнение — вызывающий сообщит пользователю */ }
   };
 
   // запись слова: существующая или «новое» (доступно сразу, шаг 0)
@@ -42,7 +59,8 @@ WM.srs = (() => {
     return data[key(lang, word)] || { s: 0, due: 0, done: false };
   }
 
-  // верный ответ: шаг вверх; на шаге LEARNED_AT и дальше — слово выучено
+  // верный ответ: шаг вверх; на шаге LEARNED_AT и дальше — слово выучено.
+  // Возвращает новое состояние или null, если запись не прошла (хранилище переполнено)
   function correct(lang, word) {
     const data = read();
     const k = key(lang, word);
@@ -55,24 +73,22 @@ WM.srs = (() => {
       e.due = Date.now() + LADDER[e.s].ms;
     }
     data[k] = e;
-    write(data);
-    return e;
+    return write(data) ? e : null;
   }
 
-  // ошибка: слово возвращается на первый интервал (15 мин)
+  // ошибка: слово возвращается на первый интервал (15 мин). null — запись не прошла
   function wrong(lang, word) {
     const data = read();
     const k = key(lang, word);
     data[k] = { s: 0, due: Date.now() + LADDER[0].ms, done: false };
-    write(data);
-    return data[k];
+    return write(data) ? data[k] : null;
   }
 
   // ручной сброс прогресса слова (крестик в списке статусов)
   function reset(lang, word) {
     const data = read();
     delete data[key(lang, word)];
-    write(data);
+    return write(data);
   }
 
   const isLearned = (lang, word) => !!entry(lang, word).done;

@@ -27,6 +27,9 @@ WM.io = (() => {
     try { data = JSON.parse(text); }
     catch { throw new Error('Файл не является корректным JSON'); }
 
+    if (!data || (typeof data !== 'object' && !Array.isArray(data))) {
+      throw new Error('В файле нет массива слов (ожидался { "words": [...] })');
+    }
     const incoming = Array.isArray(data) ? data : data.words;
     if (!Array.isArray(incoming)) {
       throw new Error('В файле нет массива слов (ожидался { "words": [...] })');

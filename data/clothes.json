@@ -100,6 +100,17 @@
     "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Dahmavel_2020_._Zakaria_Dahmani.jpg/500px-Dahmavel_2020_._Zakaria_Dahmani.jpg?utm_source=it.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
   },
   "пиджак, куртка": {
+    "en": {
+      "word": "jacket",
+      "transcription": "ˈdʒækɪt",
+      "examples": [
+        {
+          "text": "I put on my jacket, it is cold.",
+          "translation": "Я надену куртку, холодно."
+        }
+      ]
+    },
+    "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3e/Jacket2-1.jpg/500px-Jacket2-1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
     "it": {
       "word": "giacca",
       "transcription": "ˈdʒakka",
@@ -109,8 +120,7 @@
           "translation": "Я надену куртку, холодно."
         }
       ]
-    },
-    "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b1/DSCN0758bis_%28pin-striped_angled_pockets%29.jpg/500px-DSCN0758bis_%28pin-striped_angled_pockets%29.jpg?utm_source=it.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
   },
   "пальто": {
     "en": {
@@ -640,18 +650,5 @@
       ]
     },
     "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/61/Visit_of_Pope_Francis_to_Kazakhstan-2_%28cropped%29.jpg/500px-Visit_of_Pope_Francis_to_Kazakhstan-2_%28cropped%29.jpg?utm_source=it.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
-  },
-  "куртка, пиджак": {
-    "en": {
-      "word": "jacket",
-      "transcription": "ˈdʒækɪt",
-      "examples": [
-        {
-          "text": "I put on my jacket, it is cold.",
-          "translation": "Я надену куртку, холодно."
-        }
-      ]
-    },
-    "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3e/Jacket2-1.jpg/500px-Jacket2-1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
   }
 }

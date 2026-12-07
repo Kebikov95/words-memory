@@ -24,6 +24,13 @@ const trOf = (page: any, gid: string, word: string) =>
     return g.words.find((x: any) => x.word === w)?.translation;
   }, { gid, w: word });
 
+// Ждём, пока стаб TTS запишет вызов №i (0-based) с этим словом:
+// tts.speak стартует фразы через setTimeout, поэтому вместо сна поллим запись.
+const waitSpokenAt = (page: any, i: number, text: string) => expect.poll(async () => {
+  const calls = await page.evaluate(() => (window as any).__ttsCalls as { text: string }[]);
+  return calls[i]?.text ?? '';
+}, { timeout: 3_000 }).toBe(text);
+
 test.describe('Повторение — выбор групп', () => {
   test('страница: 35 групп, «Выбрать все» отмечает все чекбоксы', async ({ appPage: page }) => {
     await openSrs(page);
@@ -60,8 +67,9 @@ test.describe('Повторение — сессия', () => {
     await page.locator('.srs-opt', { hasText: tr1 }).click();
     await expect(page.locator('.srs-feedback')).toContainText('✓ Верно');
 
-    // следующий шаг — неверный ответ
-    await page.waitForTimeout(1000);
+    // следующий шаг — неверный ответ; ждём смену карточки без сна:
+    // перерисовка возвращает фидбэку класс hidden
+    await expect(page.locator('#srs-feedback')).toBeHidden();
     const word2 = await currentWord(page);
     const tr2 = await trOf(page, 'colors', word2);
     await page.locator('.srs-opt').filter({ hasNotText: tr2 }).first().click();
@@ -123,8 +131,9 @@ test.describe('Повторение — сессия', () => {
     });
     await expect(page.locator('.srs-feedback')).toContainText('✗ Правильно');
 
-    // свайп вправо — «помню»: продвижение по интервалу
-    await page.waitForTimeout(1000);
+    // свайп вправо — «помню»: продвижение по интервалу.
+    // Ждём смены карточки (900мс между карточками) без сна — по скрытию фидбэка
+    await expect(page.locator('#srs-feedback')).toBeHidden();
     await page.evaluate(() => {
       const card = document.getElementById('srs-card')!;
       const t = (x: number) => new Touch({ identifier: 1, target: card, clientX: x, clientY: 300 });
@@ -148,16 +157,13 @@ test.describe('Повторение — сессия', () => {
     await selectGroup(page, 'colors');
     await page.locator('#srs-start').click();
     const word = await currentWord(page);
+    await waitSpokenAt(page, 0, word); // озвучка при показе карточки
     const tr = await trOf(page, 'colors', word);
+    const before = await page.evaluate(() => (window as any).__ttsCalls.length);
     await page.locator('.srs-opt', { hasText: tr }).click();
     await expect(page.locator('.srs-feedback')).toContainText('✓ Верно');
-    // tts.speak стартует фразы через setTimeout 60мс — даём стабу записать вызов
-    await page.waitForTimeout(300);
-    const last = await page.evaluate(() => {
-      const calls = (window as any).__ttsCalls;
-      return calls[calls.length - 1];
-    });
-    expect(last?.text).toBe(word);
+    // ответ озвучивается тем же словом — следующий вызов стаба
+    await waitSpokenAt(page, before, word);
   });
 
   test('слово озвучивается при показе карточки; динамик у транскрипции проигрывает слово', async ({ appPage: page }) => {
@@ -166,21 +172,16 @@ test.describe('Повторение — сессия', () => {
     await page.locator('#srs-start').click();
     const word = await currentWord(page);
     // озвучка при выпадении карточки (tts.speak срабатывает через 60мс)
-    await page.waitForTimeout(300);
-    const onShow = await page.evaluate(() => {
-      const calls = (window as any).__ttsCalls;
-      return calls[calls.length - 1];
-    });
-    expect(onShow?.text).toBe(word);
+    await waitSpokenAt(page, 0, word);
     // кнопка-динамик рядом с транскрипцией
     await expect(page.locator('#srs-w-speak')).toBeVisible();
+    const before = await page.evaluate(() => (window as any).__ttsCalls.length);
     await page.locator('#srs-w-speak').click();
-    await page.waitForTimeout(200);
-    const afterBtn = await page.evaluate(() => {
+    await waitSpokenAt(page, before, word);
+    const afterBtn = await page.evaluate((i: number) => {
       const calls = (window as any).__ttsCalls;
-      return calls[calls.length - 1];
-    });
-    expect(afterBtn?.text).toBe(word);
+      return calls[i];
+    }, before);
     expect(afterBtn?.lang).toBe('it-it');
   });
 });

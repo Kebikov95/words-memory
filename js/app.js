@@ -36,9 +36,7 @@ WM.app = (() => {
       $('#confirm-yes').textContent = okLabel;
       $('#modal-confirm').showModal();
     });
-  }
-
-  // ---------- тема ----------
+  }  // ---------- тема ----------
 
   function applyTheme() {
     const stored = localStorage.getItem('wm_theme') || '';
@@ -94,8 +92,12 @@ WM.app = (() => {
     $('#pin-input').focus();
     $('#pin-form').addEventListener('submit', async e => {
       e.preventDefault();
-      if (await WM.storage.verifyPin(user, $('#pin-input').value)) enterApp(user);
-      else toast('Неверный PIN', true);
+      try {
+        if (await WM.storage.verifyPin(user, $('#pin-input').value)) enterApp(user);
+        else toast('Неверный PIN', true);
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
   }
 
@@ -178,11 +180,12 @@ WM.app = (() => {
     // Открывается кликом и при наведении на аватар (на телефоне — первым касанием),
     // поэтому клик по аватару только открывает, а закрывают клик мимо / Esc / увод мыши
     const menu = $('#profile-menu');
-    const closeMenu = () => menu.classList.add('hidden');
+    const closeMenu = () => { menu.classList.add('hidden'); $('#btn-profile').setAttribute('aria-expanded', 'false'); };
     let menuHideTimer = null;
     const openMenu = () => {
       clearTimeout(menuHideTimer);
       menu.classList.remove('hidden');
+      $('#btn-profile').setAttribute('aria-expanded', 'true');
     };
     const scheduleMenuHide = () => {
       clearTimeout(menuHideTimer);
@@ -213,8 +216,17 @@ WM.app = (() => {
     $('#menu-theme').addEventListener('click', toggleTheme);
 
     // подтверждение
-    $('#confirm-yes').addEventListener('click', () => { $('#modal-confirm').close(); confirmResolve?.(true); });
-    $('#confirm-no').addEventListener('click', () => { $('#modal-confirm').close(); confirmResolve?.(false); });
+    $('#confirm-yes').addEventListener('click', () => {
+      $('#modal-confirm').close();
+      const r = confirmResolve; confirmResolve = null;
+      r?.(true);
+    });
+    $('#confirm-no').addEventListener('click', () => $('#modal-confirm').close());
+    // Esc/клик мимо тоже закрывают диалог — промис обязан разрешиться «отменой»
+    $('#modal-confirm').addEventListener('close', () => {
+      const r = confirmResolve; confirmResolve = null;
+      r?.(false);
+    });
 
     // закрытие модалок
     document.querySelectorAll('.modal [data-close]').forEach(btn => {
@@ -233,12 +245,19 @@ WM.app = (() => {
 
   function setLang(lang) {
     state.lang = lang;
-    document.querySelectorAll('.tab').forEach(t =>
-      t.classList.toggle('active', t.dataset.lang === lang));
-    WM.words.render();
+    document.querySelectorAll('.tab').forEach(t => {
+      const on = t.dataset.lang === lang;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on);
+    });
+    // язык виден и на «Словаре», и на «Тексте» — перерисовываем открытую
+    // страницу целиком, а не только словарь (иначе «Текст» остаётся старым)
+    showPage(state.page || 'words');
   }
 
   function showPage(page) {
+    if (state.page === 'srs' && page !== 'srs') WM.srsPage?.leave?.(); // сессия не озвучивает со скрытой страницы
+    state.page = page;
     $('#page-words').classList.toggle('hidden', page !== 'words');
     $('#page-groups').classList.toggle('hidden', page !== 'groups');
     $('#page-srs').classList.toggle('hidden', page !== 'srs');
@@ -246,8 +265,11 @@ WM.app = (() => {
     if (pageImages) pageImages.classList.toggle('hidden', page !== 'images');
     const pageText = $('#page-text');
     if (pageText) pageText.classList.toggle('hidden', page !== 'text');
-    document.querySelectorAll('.page-tab').forEach(t =>
-      t.classList.toggle('active', t.dataset.page === page));
+    document.querySelectorAll('.page-tab').forEach(t => {
+      const on = t.dataset.page === page;
+      t.classList.toggle('active', on);
+      if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+    });
     // язык нужен и в «Тексте» — вкладки it/en оставляем видимыми
     document.querySelector('.tabs').style.display = (page === 'words' || page === 'text') ? '' : 'none';
     if (page === 'groups') WM.groups.render();
@@ -283,8 +305,8 @@ WM.app = (() => {
     const fmtDate = iso => new Date(iso).toLocaleString('ru-RU',
       { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const modeName = id => ({
-      assemble: 'Сборка', dictation: 'Диктант', 'match-word': 'Слово↔перевод',
-      'match-image': 'Картинка↔перевод', mix: 'Микс',
+      assemble: 'Сборка', dictation: 'Диктант', speak: 'Скажи слово',
+      'match-word': 'Слово↔перевод', 'match-image': 'Картинка↔перевод', mix: 'Микс',
     }[id] || id);
 
     $('#stats-content').innerHTML = `
@@ -301,14 +323,24 @@ WM.app = (() => {
   // ---------- запуск ----------
 
   function init() {
-    WM.tts.init();
-    applyTheme();
-    $('#auth-create').addEventListener('submit', createProfile);
+    try {
+      WM.tts.init();
+      applyTheme();
+      $('#auth-create').addEventListener('submit', createProfile);
 
-    const cur = WM.storage.currentUserId();
-    const user = cur && WM.storage.getUsers().find(u => u.id === cur);
-    if (user) enterApp(user);
-    else renderAuth();
+      const cur = WM.storage.currentUserId();
+      const user = cur && WM.storage.getUsers().find(u => u.id === cur);
+      if (user) enterApp(user);
+      else renderAuth();
+    } catch (e) {
+      // чаще всего — запрет «сохранение данных сайта»: без localStorage приложение
+      // неработоспособно, но пустой экран не объясняет причину
+      console.error(e);
+      document.body.innerHTML =
+        '<div style="max-width:480px;margin:15vh auto;padding:24px;text-align:center;font:15px/1.6 -apple-system,\'Segoe UI\',Roboto,sans-serif">' +
+        '📚 Для работы WordsMemory нужен доступ к хранилищу браузера (localStorage).<br>' +
+        'Разрешите сохранение данных для этого сайта в настройках браузера и обновите страницу.</div>';
+    }
   }
 
   return { state, init, showView, showPage, toast, confirm };

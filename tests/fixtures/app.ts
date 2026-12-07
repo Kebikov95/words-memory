@@ -1,5 +1,5 @@
 // Общая фикстура: моки сети и TTS + сиды профиля/словаря + открытая страница приложения.
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page } from './coverage';
 import { SEED_WORDS_IT, toStorageWord, uniqueName, type SeedWord } from '../helpers/app';
 
 export { expect };
@@ -159,6 +159,17 @@ export const test = base.extend<{ appPage: Page; appOptions: AppOptions; profile
     seed(page, profileName, appOptions.words ?? []);
     await page.goto('/');
     await expect(page.locator('#view-app')).toBeVisible({ timeout: 10_000 });
+    await use(page);
+  },
+});
+
+/** Тест без сид-профиля: моки сети и стабы на месте (ни одного реального
+ *  запроса), но приложение открывается с чистого листа — создание профилей,
+ *  изоляция данных. */
+export const testNoUser = base.extend<{ cleanPage: Page }>({
+  cleanPage: async ({ page }, use) => {
+    await mockNetwork(page);
+    await stubTts(page);
     await use(page);
   },
 });

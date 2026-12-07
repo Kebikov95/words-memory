@@ -123,6 +123,17 @@
     "img": ""
   },
   "ворота": {
+    "en": {
+      "word": "goalposts",
+      "transcription": "ˈɡoʊlpoʊsts",
+      "examples": [
+        {
+          "text": "The ball hit the goalposts.",
+          "translation": "Мяч попал в ворота."
+        }
+      ]
+    },
+    "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3a/Paradies_tuer_florenz.jpg/500px-Paradies_tuer_florenz.jpg?utm_source=it.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
     "it": {
       "word": "porta",
       "transcription": "ˈpɔrta",
@@ -132,8 +143,7 @@
           "translation": "Мяч попадает в ворота."
         }
       ]
-    },
-    "img": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3a/Paradies_tuer_florenz.jpg/500px-Paradies_tuer_florenz.jpg?utm_source=it.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    }
   },
   "вратарь": {
     "en": {
@@ -613,19 +623,6 @@
         {
           "text": "La corsa dura un’ora.",
           "translation": "Гонка длится час."
-        }
-      ]
-    },
-    "img": ""
-  },
-  "ворота (на поле)": {
-    "en": {
-      "word": "goalposts",
-      "transcription": "ˈɡoʊlpoʊsts",
-      "examples": [
-        {
-          "text": "The ball hit the goalposts.",
-          "translation": "Мяч попал в ворота."
         }
       ]
     },

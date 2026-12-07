@@ -38,10 +38,13 @@ WM.groups = (() => {
   // карточка содержит формы глагола («be — was/were — been») — авто-картинку не подбираем
   const hasForms = w => w.word.includes(' — ');
 
-  // для тренировки — только первая форма глагола (инфинитив), без форм и пунктуации
+  // для тренировки — только первая форма глагола (инфинитив), без форм и пунктуации.
+  // id обязателен: сопоставления в играх сравнивают пары по id, а у слов каталога
+  // его нет — без этого «Тренировать набор» падает на первой паре
   const trainWord = (w, lang) => ({
     ...w,
     lang,
+    id: w.id || `${lang}|${(w.word || '').trim().toLowerCase()}|${(w.translation || '').trim().toLowerCase()}`,
     translation: w.translation || '',
     word: hasForms(w) ? w.word.split(' — ')[0].trim() : w.word,
   });
@@ -65,8 +68,14 @@ WM.groups = (() => {
   const imgMem = new Map();       // 'lang:word' → {type:'url',value} | {type:'none'}
   const imgInflight = new Set();  // слова, запрос которых уже идёт
   let imgToken = 0;               // отмена загрузки при перерисовке списка
+  let imgStoreCache = null;      // распарсенный localStorage — парсим один раз, не по строке
 
-  const imgCacheRead = () => { try { return JSON.parse(localStorage.getItem(IMG_KEY)) || {}; } catch { return {}; } };
+  const imgCacheRead = () => {
+    if (imgStoreCache) return imgStoreCache;
+    try { imgStoreCache = JSON.parse(localStorage.getItem(IMG_KEY)) || {}; }
+    catch { imgStoreCache = {}; }
+    return imgStoreCache;
+  };
 
   function cachedImage(lang, word) {
     const k = `${lang}:${word.toLowerCase()}`;
@@ -115,18 +124,19 @@ WM.groups = (() => {
     const val = imgMem.get(`${lang}:${word.toLowerCase()}`);
     if (!val || val.type !== 'url') return;
     document.querySelectorAll(`.g-img[data-gimg="${CSS.escape(word)}"]`).forEach(box => {
-      box.innerHTML = `<div class="g-img-box"><img src="${val.value}" alt="" loading="lazy"></div>`;
+      box.innerHTML = `<div class="g-img-box"><img src="${esc(val.value)}" alt="" loading="lazy" data-fb="1"></div>`;
     });
   }
 
   // фоновая догрузка картинок: 3 параллельных запроса, сначала свои из словаря.
-  // Слова с картинкой из data/*.json или в кеше не запрашиваются вовсе
+  // Слова с любой своей картинкой, с img из data/*.json или в кеше не запрашиваются вовсе
   function loadGroupImages(g, rows, dictImgs) {
     const token = ++imgToken;
     const queue = rows.filter(w => {
       const k = `${g.lang}:${w.word.toLowerCase()}`;
-      // карточки форм глаголов («be — was/were — been») и слова с img из данных — без автокартинки
-      return !hasForms(w) && !w.image && !imgMem.has(k) && !imgInflight.has(k);
+      // карточки форм глаголов («be — was/were — been») — без автокартинки
+      return !hasForms(w) && !w.image && !dictImgs.has(w.word.toLowerCase())
+        && !imgMem.has(k) && !imgInflight.has(k);
     });
     let cursor = 0;
     const worker = async () => {
@@ -141,8 +151,7 @@ WM.groups = (() => {
           rememberImage(g.lang, w.word, url ? { type: 'url', value: url } : { type: 'none' });
         } catch { rememberImage(g.lang, w.word, { type: 'none' }); }
         finally { imgInflight.delete(k); }
-        if (token !== imgToken) return;
-        paintImageIntoRow(g.lang, w.word);
+        paintImageIntoRow(g.lang, w.word); // рисует только строки, которые ещё в DOM
       }
     };
     for (let i = 0; i < 3 && i < queue.length; i++) worker();
@@ -154,7 +163,13 @@ WM.groups = (() => {
 
   function render() {
     const box = $('#page-groups');
-    if (currentGroupId) return renderDetail(box);
+    if (currentGroupId) {
+      // набор мог стать недоступен (свой набор другого профиля из истории) — сбрасываем
+      if (!findGroup(currentGroupId)) {
+        currentGroupId = null;
+        history.replaceState(null, '', location.pathname + location.search);
+      } else return renderDetail(box);
+    }
 
     // наборы грузятся fetch'ем — ждём готовность и показываем результат или ошибку
     if (WM.groupsData.state === 'loading') {
@@ -175,10 +190,13 @@ WM.groups = (() => {
           <button class="btn btn-primary btn-sm" id="g-create">+ Создать набор</button>
         </div>
         ${WM.groupsData.state === 'error'
-          ? '<p class="hint">Наборы не загрузились: страница открыта без локального сервера ' +
-            '(file://) или нет файла data/. Запустите <b>python3 -m http.server 8080</b> и обновите страницу.</p>'
-          : '<p class="hint">Выберите набор — просмотрите слова и добавьте нужные в свой словарь.' +
-            ' Каждое слово получит тег набора автоматически.</p>'}
+          ? '<p class="hint">Не удалось загрузить наборы слов: проверьте соединение. ' +
+            'Если страница открыта как файл (file://) — нужен локальный сервер: <b>python3 -m http.server 8080</b>.</p>'
+          : WM.groupsData.failed.length
+            ? `<p class="hint">⚠ Не загрузились: ${esc(WM.groupsData.failed.join(', '))}. ` +
+              'Часть наборов недоступна — обновите страницу при стабильной сети.</p>'
+            : '<p class="hint">Выберите набор — просмотрите слова и добавьте нужные в свой словарь.' +
+              ' Каждое слово получит тег набора автоматически.</p>'}
         <div class="lang-chips">
           <button class="tag chip-btn${langFilter === '' ? ' active-chip' : ''}" data-lf="">Все языки</button>
           <button class="tag chip-btn${langFilter === 'it' ? ' active-chip' : ''}" data-lf="it" aria-label="Italiano" title="Italiano">🇮🇹</button>
@@ -197,14 +215,19 @@ WM.groups = (() => {
         ${groups.map(g => cardHTML(g)).join('')}
       </div>`;
 
-    box.querySelectorAll('[data-open]').forEach(card =>
-      card.addEventListener('click', () => {
+    box.querySelectorAll('[data-open]').forEach(card => {
+      const open = () => {
         const id = card.dataset.open;
         history.pushState({ group: id }, '', '#group=' + encodeURIComponent(id));
         currentGroupId = id;
         selection = new Set();
         render();
-      }));
+      };
+      card.addEventListener('click', open);
+      card.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+      });
+    });
     box.querySelectorAll('[data-lf]').forEach(chip =>
       chip.addEventListener('click', () => { langFilter = chip.dataset.lf; render(); }));
     $('#g-create').addEventListener('click', () => $('#modal-new-group').showModal());
@@ -213,8 +236,9 @@ WM.groups = (() => {
   function cardHTML(g) {
     const size = g.size ? ` из ${g.size}` : '';
     const badge = g.lang === 'en' ? '🇬🇧 EN' : '🇮🇹 IT';
+    // role/tabindex: карточка открывается не только мышью, но и Tab + Enter
     return `
-      <article class="group-card" data-open="${g.id}">
+      <article class="group-card" data-open="${g.id}" tabindex="0" role="button" aria-label="Открыть набор ${esc(g.name)}">
         <div class="group-top">
           <span class="group-icon">${esc(g.icon)}</span>
           <span class="tag">${esc(g.tag)}</span>
@@ -322,8 +346,22 @@ WM.groups = (() => {
     box.querySelectorAll('.g-edit').forEach(btn =>
       btn.addEventListener('click', () => openGroupWordModal(g, Number(btn.dataset.gwidx))));
 
-    const doSearch = e => { query = e.target.value; renderDetail(box); const inp = $('#g-search'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); };
-    $('#g-search').addEventListener('input', doSearch);
+    // поиск с дебаунсом: рендер большого набора не гоняется на каждый символ;
+    // каретка остаётся там, где её оставил пользователь
+    let searchTimer = null;
+    $('#g-search').addEventListener('input', e => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      query = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        renderDetail(box);
+        const inp = $('#g-search');
+        if (inp) {
+          inp.focus();
+          try { inp.setSelectionRange(pos, pos); } catch { /* поле пересоздано пустым */ }
+        }
+      }, 180);
+    });
 
     $('#g-add-selected').addEventListener('click', () => {
       const chosen = g.words.filter(w => selection.has(w.word));
@@ -347,11 +385,13 @@ WM.groups = (() => {
   // чтобы «назад» в браузере возвращал к каталогу, а «вперёд» — снова в набор.
 
   function routeGroup() {
-    if (history.state && history.state.group) return history.state.group;
-    const m = location.hash.match(/^#group=([^&]+)/);
-    if (!m) return null;
-    const id = decodeURIComponent(m[1]);
-    return findGroup(id) ? id : null;
+    let id = history.state?.group ?? null;
+    if (!id) {
+      const m = location.hash.match(/^#group=([^&]+)/);
+      if (m) id = decodeURIComponent(m[1]);
+    }
+    // id мог протухнуть в истории: свой набор другого профиля не открывается
+    return id && findGroup(id) ? id : null;
   }
 
   async function applyRoute() {
@@ -493,8 +533,9 @@ WM.groups = (() => {
       for (const w of fresh) {
         const url = await WM.images.fetchImage(w.word, group.lang);
         if (!url) continue;
+        // ищем по языку и написанию: теги слова могли смениться при правке
         const saved = WM.storage.getWords(U).find(x =>
-          x.lang === group.lang && x.word.toLowerCase() === w.word.toLowerCase() && x.tags.includes(group.tag));
+          x.lang === group.lang && x.word.toLowerCase() === w.word.toLowerCase());
         if (saved && !saved.image) WM.storage.patchWordField(U, saved.id, { image: { type: 'url', value: url } });
       }
     })();

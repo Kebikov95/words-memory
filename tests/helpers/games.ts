@@ -132,7 +132,9 @@ async function solveAnyCurrentTask(
   spoken: string,
 ): Promise<string> {
   if (await page.locator('.match-grid').count()) {
-    const type = (await page.locator('.match-grid .mi-emoji, .match-grid img').count())
+    // image-режим: слева картинка (img), эмодзи (mi-emoji) или слово-фолбэк
+    // (mi-word — так слова без картинки не превращают режим в угадывание)
+    const type = (await page.locator('.match-grid .mi-emoji, .match-grid img, .match-grid .mi-word').count())
       ? 'match-image'
       : 'match-word';
     // чанк сопоставления: решаем все видимые пары (первую — с ошибкой, если нужно)

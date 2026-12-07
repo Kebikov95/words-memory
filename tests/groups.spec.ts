@@ -1,7 +1,7 @@
 // Группы: каталог, фильтры, просмотр набора, добавление слов, тренировка из набора.
 import { test, expect } from './fixtures/app';
-import { openGroup, resolveConfirm } from './helpers/actions';
-import { expectCounter, matchPair, solveAssemble, waitForAssembleWord } from './helpers/games';
+import { openGroup } from './helpers/actions';
+import { solveAssemble, waitForAssembleWord } from './helpers/games';
 
 test.describe('Группы — каталог', () => {
   test('в каталоге 35 готовых наборов', async ({ appPage: page }) => {
